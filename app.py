@@ -634,6 +634,9 @@ def api_stats():
         "team": db.get_team_stats(account_id),
         "operators": db.get_operator_stats(account_id),
         "daily_volume": db.get_daily_volume(ig_account_id=account_id),
+        "channels": db.get_channel_breakdown(account_id),
+        "hourly": db.get_hourly_distribution(account_id),
+        "reply_split": db.get_reply_source_split(account_id, AI_BOT_NAME),
     })
 
 

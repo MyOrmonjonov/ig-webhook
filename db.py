@@ -787,10 +787,15 @@ def get_team_stats(ig_account_id: int | None = None):
         f"JOIN messages m ON m.id=s.message_id JOIN conversations c ON c.id=m.conversation_id WHERE s.flagged=1{ai_acc_filter}",
         acc_params,
     ).fetchone()
+    unanswered = conn.execute(
+        f"SELECT COUNT(*) AS n FROM conversations WHERE first_response_at IS NULL{acc_filter}",
+        acc_params,
+    ).fetchone()
     conn.close()
     sla_pct = round((sla["within"] / sla["total"]) * 100) if sla["total"] else None
     return {
         "by_status": {r["status"]: r["n"] for r in totals},
+        "unanswered": unanswered["n"],
         "avg_frt_minutes": frt["avg_frt"],
         "frt_sample": frt["n"],
         "avg_ttr_minutes": ttr["avg_ttr"],
@@ -803,6 +808,58 @@ def get_team_stats(ig_account_id: int | None = None):
         "ai_quality_sample": ai_quality["n"],
         "ai_flagged_total": flagged_total["n"],
     }
+
+
+CHANNEL_ORDER = ["comment", "dm", "story"]
+
+
+def get_channel_breakdown(ig_account_id: int | None = None):
+    """Suhbatlar qaysi kanaldan kelgani. Tartib doimiy (CHANNEL_ORDER) —
+    rang har doim BIR XIL kanalga tegishli bo'lishi uchun; filtr o'zgarganda
+    ranglar o'rin almashib ketmasligi kerak."""
+    conn = get_conn()
+    acc_filter = " WHERE ig_account_id=?" if ig_account_id else ""
+    params = [ig_account_id] if ig_account_id else []
+    rows = conn.execute(
+        f"SELECT channel, COUNT(*) AS n FROM conversations{acc_filter} GROUP BY channel", params
+    ).fetchall()
+    conn.close()
+    counts = {r["channel"]: r["n"] for r in rows}
+    return [{"channel": ch, "count": counts.get(ch, 0)} for ch in CHANNEL_ORDER]
+
+
+def get_hourly_distribution(ig_account_id: int | None = None, tz_offset_hours: int = 5):
+    """Mijozlar kun davomida qaysi soatlarda yozishi (mahalliy vaqt bo'yicha).
+    Operatorlar smenasini rejalashtirish uchun eng foydali ko'rsatkich."""
+    conn = get_conn()
+    acc_filter = " AND c.ig_account_id=?" if ig_account_id else ""
+    params = [f"+{tz_offset_hours} hours"] + ([ig_account_id] if ig_account_id else [])
+    rows = conn.execute(
+        "SELECT CAST(strftime('%H', m.sent_at, ?) AS INTEGER) AS hour, COUNT(*) AS n "
+        "FROM messages m JOIN conversations c ON c.id = m.conversation_id "
+        f"WHERE m.sender_type='customer'{acc_filter} GROUP BY hour",
+        params,
+    ).fetchall()
+    conn.close()
+    counts = {r["hour"]: r["n"] for r in rows if r["hour"] is not None}
+    return [{"hour": h, "count": counts.get(h, 0)} for h in range(24)]
+
+
+def get_reply_source_split(ig_account_id: int | None = None, ai_name: str = "AI yordamchisi"):
+    """Javoblarning qanchasini AI, qanchasini jonli operator yozgani."""
+    conn = get_conn()
+    acc_filter = " AND c.ig_account_id=?" if ig_account_id else ""
+    params = [ai_name] + ([ig_account_id] if ig_account_id else [])
+    row = conn.execute(
+        "SELECT SUM(CASE WHEN m.operator_name=? THEN 1 ELSE 0 END) AS ai, COUNT(*) AS total "
+        "FROM messages m JOIN conversations c ON c.id = m.conversation_id "
+        f"WHERE m.sender_type='operator'{acc_filter}",
+        params,
+    ).fetchone()
+    conn.close()
+    total = row["total"] or 0
+    ai = row["ai"] or 0
+    return {"ai": ai, "human": total - ai, "total": total}
 
 
 def get_daily_volume(days: int = 14, ig_account_id: int | None = None):

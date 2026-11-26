@@ -19,6 +19,14 @@
   --neutral-soft:#EEF0F4;
   --ai:#7C3AED;
   --ai-soft:#F1E9FE;
+  /* Diagrammalar uchun kategorik palitra. Tartib QAT'IY: har bir rang doimo
+     bitta kanalga tegishli (komment/DM/story) — filtr o'zgarganda ranglar
+     o'rin almashmasligi kerak. Ranglar ko'zi ojizlar uchun ham ajralib
+     turishi tekshirilgan (OKLab CVD delta-E >= 8). */
+  --cat-1:#4C63C7;
+  --cat-2:#C2410C;
+  --cat-3:#1F8A5E;
+  --grid:#EDEFF3;
   --shadow: 0 1px 2px rgba(17,21,28,0.04), 0 4px 14px -8px rgba(17,21,28,0.10);
   --radius-sm:6px;
   --radius-md:8px;
@@ -46,6 +54,10 @@
     --neutral-soft:#1C212C;
     --ai:#A78BFA;
     --ai-soft:#271C3D;
+    --cat-1:#7189E8;
+    --cat-2:#D07B3E;
+    --cat-3:#30A97C;
+    --grid:#20273354;
     --shadow: 0 1px 2px rgba(0,0,0,0.3), 0 6px 18px -10px rgba(0,0,0,0.5);
   }
 }
@@ -70,6 +82,10 @@
   --neutral-soft:#1C212C;
   --ai:#A78BFA;
   --ai-soft:#271C3D;
+  --cat-1:#7189E8;
+  --cat-2:#D07B3E;
+  --cat-3:#30A97C;
+  --grid:#20273354;
   --shadow: 0 1px 2px rgba(0,0,0,0.3), 0 6px 18px -10px rgba(0,0,0,0.5);
 }
 

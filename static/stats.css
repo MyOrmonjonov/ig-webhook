@@ -22,7 +22,7 @@
 
 .panel-grid{
   display:grid;
-  grid-template-columns:1.6fr 1fr;
+  grid-template-columns:1fr 1fr;
   gap:16px;
   align-items:start;
 }
@@ -33,9 +33,14 @@
 
 .kpi-row{
   display:grid;
-  grid-template-columns:repeat(auto-fit, minmax(190px, 1fr));
+  /* 7 ta ko'rsatkich bor. auto-fit 6+1 qilib bitta yetim karta qoldirardi,
+     shuning uchun ustunlar soni aniq belgilangan: keng ekranda 4+3,
+     o'rtachada 3, telefonda 2. */
+  grid-template-columns:repeat(4, 1fr);
   gap:14px;
 }
+@media (max-width:1100px){ .kpi-row{ grid-template-columns:repeat(3, 1fr); } }
+@media (max-width:720px){ .kpi-row{ grid-template-columns:repeat(2, 1fr); } }
 .kpi-card{
   display:flex;
   gap:14px;
@@ -61,9 +66,15 @@
 .kpi-card .klabel{
   font-family:"IBM Plex Mono", monospace;
   font-size:0.68rem;
-  letter-spacing:0.05em;
+  letter-spacing:0.04em;
   text-transform:uppercase;
   color:var(--ink-faint);
+  display:flex;
+  align-items:center;
+  gap:5px;
+  white-space:nowrap;      /* yorliq ikki qatorga bo'linib ketmasin */
+  overflow:hidden;
+  text-overflow:ellipsis;
 }
 .klabel-info{
   position:relative;
@@ -71,7 +82,7 @@
   align-items:center;
   justify-content:center;
   width:13px; height:13px;
-  margin-left:5px;
+  flex-shrink:0;
   border-radius:50%;
   background:var(--surface-2);
   color:var(--ink-faint);
@@ -226,32 +237,126 @@
   .status-bar-fill{ transition:none; }
 }
 
-.volume-chart{ display:flex; align-items:flex-end; gap:6px; height:140px; }
-.volume-bar-wrap{
+/* ---------- Diagrammalar ---------- */
+
+/* Umumiy hover-tooltip (body'ga qo'shiladi, shuning uchun position:fixed) */
+.chart-tip{
+  position:fixed;
+  z-index:60;
+  max-width:220px;
+  padding:7px 10px;
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:var(--radius-md);
+  box-shadow:var(--shadow);
+  color:var(--ink);
+  font-size:0.74rem;
+  line-height:1.45;
+  pointer-events:none;
+}
+.chart-tip b{ font-weight:600; }
+
+.chart-summary{
+  font-size:0.74rem;
+  color:var(--ink-muted);
+  margin-bottom:14px;
+}
+.chart-summary b{ color:var(--ink); font-weight:600; }
+
+/* --- Vertikal ustunli diagramma (kunlik dinamika) --- */
+.vchart{ position:relative; height:150px; }
+/* O'q chiziqlari ataylab juda xira — ular ma'lumotni emas, faqat
+   o'qishni qo'llab-quvvatlaydi. */
+.vchart-grid{
+  position:absolute; inset:0 0 22px 0;
+  display:flex; flex-direction:column; justify-content:space-between;
+  pointer-events:none;
+}
+.vchart-grid span{ height:1px; background:var(--grid); }
+.vchart-bars{
+  position:relative;
+  display:flex; align-items:flex-end; gap:2px;  /* 2px — ustunlar orasidagi fon oralig'i */
+  height:100%;
+}
+.vbar-slot{
   flex:1; height:100%;
   display:flex; flex-direction:column; justify-content:flex-end; align-items:center;
-  gap:6px;
+  gap:5px;
   position:relative;
+  cursor:default;
 }
-.volume-bar{
-  width:100%;
-  max-width:26px;
+.vbar{
+  width:100%; max-width:30px;
   background:var(--accent);
-  border-radius:3px 3px 0 0;
+  border-radius:4px 4px 0 0;   /* ma'lumot uchi yumaloq, asosi — chiziqda */
   min-height:2px;
-  transition:height .4s cubic-bezier(.3,0,.1,1);
+  transition:height .35s cubic-bezier(.3,0,.1,1), background .13s;
 }
-.volume-bar-wrap.today .volume-bar{ background:var(--accent-ink); }
-.volume-bar-val{
-  position:absolute; top:-18px;
-  font-size:0.66rem; color:var(--ink-faint);
+.vbar-slot:hover .vbar{ background:var(--accent-ink); }
+.vbar-slot.today .vbar{ background:var(--accent-ink); }
+.vbar-val{
+  position:absolute; top:-2px;
+  font-size:0.66rem; font-weight:600;
+  color:var(--ink);
   font-variant-numeric:tabular-nums;
-  opacity:0; transition:opacity .13s;
 }
-.volume-bar-wrap:hover .volume-bar-val{ opacity:1; }
-.volume-bar-label{
+/* Yorliqsiz ustunlarda raqam faqat hover paytida chiqadi — shunda
+   diagramma raqamlar bilan to'lib ketmaydi. */
+.vbar-val.ghost{ opacity:0; font-weight:400; color:var(--ink-faint); transition:opacity .13s; }
+.vbar-slot:hover .vbar-val.ghost{ opacity:1; }
+.vbar-label{
   font-size:0.62rem; color:var(--ink-faint);
   font-family:"IBM Plex Mono", monospace;
+  height:12px;
+}
+
+/* --- Kategorik gorizontal qatorlar (kanallar) --- */
+.cat-rows{ display:flex; flex-direction:column; gap:14px; }
+.cat-row{ display:flex; align-items:center; gap:10px; font-size:0.8rem; cursor:default; }
+.cat-swatch{ width:9px; height:9px; border-radius:2px; flex-shrink:0; }
+.cat-name{ width:112px; flex-shrink:0; color:var(--ink-muted); }
+.cat-track{
+  flex:1; height:8px;
+  background:var(--surface-2);
+  border-radius:20px;
+  overflow:hidden;
+}
+.cat-fill{
+  display:block; height:100%;
+  border-radius:20px;
+  transition:width .35s cubic-bezier(.3,0,.1,1);
+}
+.cat-val{
+  width:76px; text-align:right; flex-shrink:0;
+  color:var(--ink-muted); font-variant-numeric:tabular-nums;
+  font-family:"IBM Plex Mono", monospace; font-size:0.72rem;
+}
+.cat-val b{ color:var(--ink); font-weight:600; }
+.cat-swatch.c1, .cat-fill.c1{ background:var(--cat-1); }
+.cat-swatch.c2, .cat-fill.c2{ background:var(--cat-2); }
+.cat-swatch.c3, .cat-fill.c3{ background:var(--cat-3); }
+
+/* --- Soatlik taqsimot (24 ustun) --- */
+.hchart{ display:flex; align-items:flex-end; gap:2px; height:116px; }
+.hbar-slot{
+  flex:1; height:100%;
+  display:flex; flex-direction:column; justify-content:flex-end; align-items:center;
+  gap:5px; cursor:default;
+}
+.hbar{
+  width:100%;
+  background:var(--accent-soft);
+  border-radius:4px 4px 0 0;
+  min-height:2px;
+  transition:height .35s cubic-bezier(.3,0,.1,1), background .13s;
+}
+.hbar-slot:hover .hbar{ background:var(--accent); }
+/* Eng band soat alohida ajratiladi — bu diagrammaning asosiy xabari. */
+.hbar-slot.peak .hbar{ background:var(--accent); }
+.hbar-label{
+  font-size:0.6rem; color:var(--ink-faint);
+  font-family:"IBM Plex Mono", monospace;
+  height:12px;
 }
 
 .tablewrap{ overflow-x:auto; }
