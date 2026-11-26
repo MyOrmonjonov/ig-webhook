@@ -194,6 +194,48 @@ def _raise_graph_error(resp: requests.Response):
     raise GraphAPIError(message)
 
 
+# Meta limitga yaqinlashganini OLDINDAN bilish uchun chegara (foizda).
+# Limit to'lsa Instagram javob berishni to'xtatadi, shuning uchun 80% da
+# ogohlantiramiz — hali choralar ko'rishga vaqt bo'ladi.
+RATE_LIMIT_WARN_PCT = 80
+
+
+def _check_rate_limits(resp: requests.Response):
+    """Meta har bir javobda limit ishlatilishini sarlavhada qaytaradi.
+    Shuni o'qib, chegaradan oshsa logga ogohlantirish yozamiz.
+    Hech qachon xato ko'tarmaydi — kuzatuv asosiy ishni to'xtatmasligi kerak."""
+    try:
+        for header in ("X-Business-Use-Case-Usage", "X-App-Usage"):
+            raw = resp.headers.get(header)
+            if not raw:
+                continue
+            data = json.loads(raw)
+            # X-App-Usage — oddiy lug'at; X-Business-Use-Case-Usage — biznes
+            # ID'si bo'yicha ro'yxatlar lug'ati. Ikkalasini ham bir xil o'qiymiz.
+            entries = []
+            if isinstance(data, dict):
+                for value in data.values():
+                    entries.extend(value if isinstance(value, list) else [data])
+                if not any(isinstance(v, list) for v in data.values()):
+                    entries = [data]
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                worst = max(
+                    (entry.get(k) or 0) for k in ("call_count", "total_cputime", "total_time")
+                )
+                blocked_for = entry.get("estimated_time_to_regain_access") or 0
+                if blocked_for:
+                    log.error(
+                        "[LIMIT] Meta kirishni vaqtincha to'xtatdi — %s daqiqadan keyin tiklanadi (%s)",
+                        blocked_for, header,
+                    )
+                elif worst >= RATE_LIMIT_WARN_PCT:
+                    log.warning("[LIMIT] Meta limitining %s%% ishlatilgan (%s)", worst, header)
+    except Exception:
+        log.debug("[LIMIT] sarlavhani o'qib bo'lmadi", exc_info=True)
+
+
 def send_dm_reply(recipient_ig_id: str, text: str, account):
     resp = requests.post(
         f"{GRAPH_URL}/{account['ig_business_id']}/messages",
@@ -201,6 +243,7 @@ def send_dm_reply(recipient_ig_id: str, text: str, account):
         json={"recipient": {"id": recipient_ig_id}, "message": {"text": text}},
         timeout=10,
     )
+    _check_rate_limits(resp)
     if not resp.ok:
         _raise_graph_error(resp)
     return resp.json()
@@ -213,6 +256,7 @@ def reply_to_comment(comment_id: str, text: str, account):
         json={"message": text},
         timeout=10,
     )
+    _check_rate_limits(resp)
     if not resp.ok:
         _raise_graph_error(resp)
     return resp.json()
@@ -232,6 +276,7 @@ def normalize_ts(iso: str | None) -> str | None:
 def graph_get(path: str, access_token: str, **params):
     params["access_token"] = access_token
     resp = requests.get(f"{GRAPH_URL}/{path}", params=params, timeout=15)
+    _check_rate_limits(resp)
     resp.raise_for_status()
     return resp.json()
 
@@ -285,13 +330,15 @@ def run_ai_scoring(message_id: int, conversation_id: int, operator_text: str):
 
 AI_BOT_NAME = "AI yordamchisi"
 
-GREETING_REPLY = "Assalomu alaykum! Shox International Hospital klinikasi. 😊 Sizga qanday yordam bera olamiz?"
+# Quyidagilar faqat STANDART qiymat — har bir akkaunt uchun paneldan
+# o'zgartirish mumkin (ig_accounts.greeting_reply / .fallback_reply).
+DEFAULT_GREETING_REPLY = "Assalomu alaykum! 😊 Sizga qanday yordam bera olamiz?"
 
 # Bilim bazasida aniq javob topilmaganda ishlatiladigan javob — har doim bir xil,
 # qotib qolgan matn. Avval buni AI'ga erkin yozdirib ko'rgan edik (operatorga
 # o'xshab tabiiy ohangda), lekin bu kichik model (3B) real foydalanishda ba'zida
 # grammatik xato yoki yarim qolgan gaplar yozib qo'ydi — ishonchlilik muhimroq.
-FALLBACK_REPLY_STATIC = (
+DEFAULT_FALLBACK_REPLY = (
     "Kechirasiz, bu savolingizga aniq javob bera olmadim. 🙏 Operatorlarimiz tez orada siz bilan "
     "bog'lanadi. Tezroq ma'lumot olish uchun call-markazimizga murojaat qilishingiz mumkin: "
     "1183, 1051, 1831."
@@ -362,7 +409,7 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str):
     # Masalan "Dermatolog konsultatsiyasi qancha" — bu aniq xizmat, shuning
     # uchun "Konsultatsiya narxlari (umumiy)" faktidan oldin tekshiriladi.
     if is_greeting_only(customer_text):
-        answer = GREETING_REPLY
+        answer = (account["greeting_reply"] or "").strip() or DEFAULT_GREETING_REPLY
     elif service_match:
         desc = f" {service_match['description']}" if service_match["description"] else ""
         price = (service_match["price"] or "").strip()
@@ -386,7 +433,7 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str):
         # yo'naltiruvchi qotib qolgan matn beramiz. Bu hech qachon Ollama
         # chaqirmaydi, shuning uchun 100% ishonchli va tez yetib boradi.
         is_fallback = True
-        answer = FALLBACK_REPLY_STATIC
+        answer = (account["fallback_reply"] or "").strip() or DEFAULT_FALLBACK_REPLY
 
     try:
         if conversation["channel"] in ("dm", "story"):
@@ -654,8 +701,14 @@ def api_flagged():
 def api_get_ai_settings():
     account_id = request.args.get("account", type=int)
     account = db.get_ig_account(account_id) if account_id else None
+    if not account:
+        return jsonify({"enabled": False, "greeting_reply": "", "fallback_reply": ""})
     return jsonify({
-        "enabled": bool(account["ai_enabled"]) if account else False,
+        "enabled": bool(account["ai_enabled"]),
+        # Bo'sh bo'lsa standart matn ko'rsatiladi, shunda admin nimani
+        # tahrirlayotganini ko'rib turadi.
+        "greeting_reply": (account["greeting_reply"] or "").strip() or DEFAULT_GREETING_REPLY,
+        "fallback_reply": (account["fallback_reply"] or "").strip() or DEFAULT_FALLBACK_REPLY,
     })
 
 
@@ -667,7 +720,14 @@ def api_set_ai_settings():
     account_id = body.get("account")
     if not account_id:
         return jsonify({"error": "account majburiy"}), 400
-    db.set_ig_account_ai_enabled(account_id, bool(body.get("enabled")))
+    if "enabled" in body:
+        db.set_ig_account_ai_enabled(account_id, bool(body.get("enabled")))
+    if "greeting_reply" in body or "fallback_reply" in body:
+        db.set_ig_account_replies(
+            account_id,
+            (body.get("greeting_reply") or "").strip(),
+            (body.get("fallback_reply") or "").strip(),
+        )
     return jsonify({"status": "saved"})
 
 

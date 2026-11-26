@@ -163,6 +163,11 @@ MIGRATIONS = [
     # xizmatga o'z sinonimlarini yozib qo'yishi mumkin (kb_facts'dagi kabi).
     "ALTER TABLE kb_services ADD COLUMN keywords TEXT",
     "ALTER TABLE kb_doctors ADD COLUMN keywords TEXT",
+    # Salomlashish va "javob topilmadi" matnlari ilgari kodga qattiq yozilgan
+    # edi — telefon raqami o'zgarganda kodni tahrirlash kerak bo'lardi va har
+    # bir akkaunt uchun bir xil matn ketardi. Endi paneldan boshqariladi.
+    "ALTER TABLE ig_accounts ADD COLUMN greeting_reply TEXT",
+    "ALTER TABLE ig_accounts ADD COLUMN fallback_reply TEXT",
 ]
 
 
@@ -427,6 +432,16 @@ def get_ig_account(account_id: int):
 def set_ig_account_ai_enabled(account_id: int, enabled: bool):
     conn = get_conn()
     conn.execute("UPDATE ig_accounts SET ai_enabled=? WHERE id=?", (1 if enabled else 0, account_id))
+    conn.commit()
+    conn.close()
+
+
+def set_ig_account_replies(account_id: int, greeting: str, fallback: str):
+    conn = get_conn()
+    conn.execute(
+        "UPDATE ig_accounts SET greeting_reply=?, fallback_reply=? WHERE id=?",
+        (greeting, fallback, account_id),
+    )
     conn.commit()
     conn.close()
 

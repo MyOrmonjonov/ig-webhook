@@ -156,6 +156,25 @@
     </div>
 
     <div class="kb-head">
+      <label class="kb-label">Doimiy javob matnlari</label>
+      <span class="kb-hint">Bu ikki matn jadvallarga bog'liq emas — telefon raqami o'zgarsa shu yerdan yangilang</span>
+    </div>
+    <div class="reply-fields">
+      <label class="reply-field">
+        <span>Salomlashishga javob</span>
+        <textarea id="greetingReply" rows="2"></textarea>
+      </label>
+      <label class="reply-field">
+        <span>Javob topilmaganda</span>
+        <textarea id="fallbackReply" rows="3"></textarea>
+      </label>
+    </div>
+    <div class="ai-settings-actions">
+      <span class="sla-saved" id="repliesSaved" hidden>Saqlandi ✓</span>
+      <button type="button" id="saveRepliesBtn">Saqlash</button>
+    </div>
+
+    <div class="kb-head" style="margin-top:22px;">
       <label class="kb-label">Tezkor javoblar (jadval)</label>
       <span class="kb-hint">Kalit so'z mos kelsa, AI Ollama'ga murojaat qilmasdan shu yerdan zudlik bilan javob beradi</span>
     </div>
