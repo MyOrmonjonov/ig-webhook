@@ -168,6 +168,7 @@ MIGRATIONS = [
     # bir akkaunt uchun bir xil matn ketardi. Endi paneldan boshqariladi.
     "ALTER TABLE ig_accounts ADD COLUMN greeting_reply TEXT",
     "ALTER TABLE ig_accounts ADD COLUMN fallback_reply TEXT",
+    "ALTER TABLE ig_accounts ADD COLUMN price_unknown_reply TEXT",
 ]
 
 
@@ -230,13 +231,13 @@ def match_kb_fact(text: str, ig_account_id: int):
     """Mijoz xabari qaysidir faktning kalit so'zlaridan birini o'z ichiga olsa,
     o'sha faktni qaytaradi (LLM chaqirmasdan, zudlik bilan javob berish uchun).
     Faqat SHU akkauntga tegishli faktlar orasidan qidiradi."""
-    normalized = text.lower()
+    normalized = _norm(text)
     conn = get_conn()
     facts = conn.execute("SELECT * FROM kb_facts WHERE ig_account_id=? ORDER BY id", (ig_account_id,)).fetchall()
     conn.close()
     text_words = _words(text)
     for fact in facts:
-        keywords = [k.strip().lower() for k in fact["keywords"].split(",") if k.strip()]
+        keywords = [_norm(k.strip()) for k in fact["keywords"].split(",") if k.strip()]
         for kw in keywords:
             if kw in normalized:
                 return fact
@@ -285,12 +286,42 @@ def delete_kb_service(service_id: int):
     conn.close()
 
 
+# O'zbek lotin yozuvida apostrof bor (o', g', ko'z), lekin mijozlar uni
+# ko'pincha yozmaydi ("koz shifokori") yoki boshqa belgi bilan yozadi
+# (' ' ʻ `). Taqqoslashdan oldin barchasini olib tashlaymiz — shunda
+# "ko'z" ham, "koz" ham bir xil ko'rinadi.
+_APOSTROPHES = "'‘’ʻʼ`´"
+
+# Mijozlarning katta qismi KIRILL yozuvida yozadi ("Ассалому алейкум",
+# "детский врач"), kalit so'zlar esa lotinda. Transliteratsiya ikkalasini
+# bir xil ko'rinishga keltiradi. Qo'shimcha foyda: ruscha tibbiy atamalar
+# ham o'z-o'zidan mos keladi (педиатр -> pediatr, кардиолог -> kardiolog).
+_CYR_TO_LAT = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo",
+    "ж": "j", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "x", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sh",
+    "ъ": "", "ы": "i", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+    # O'zbek kirillidagi maxsus harflar
+    "ў": "o", "қ": "q", "ғ": "g", "ҳ": "h", "ъ": "",
+}
+
+
+def _norm(text: str) -> str:
+    out = text.lower()
+    for ch in _APOSTROPHES:
+        out = out.replace(ch, "")
+    if any(ch in _CYR_TO_LAT for ch in out):
+        out = "".join(_CYR_TO_LAT.get(ch, ch) for ch in out)
+    return out
+
+
 def _words(text: str) -> set:
     # Oddiy so'z-ajratish, tinish belgilarini kesib tashlab. Butun-so'z
     # tekshiruvi uchun ishlatiladi — masalan "terapiya" so'zi "lazeroterapiya"
     # degan BOSHQA so'zning ichiga tasodifan "mos kelib qolmasligi" uchun
     # (oddiy substring tekshiruvi buni xato moslashtirib yuborardi).
-    return {w.strip(".,!?\"'()") for w in text.lower().split()}
+    return {w.strip(".,!?\"()") for w in _norm(text).split()}
 
 
 def _stem_match(kw_word: str, text_words) -> bool:
@@ -329,7 +360,7 @@ def match_kb_service(text: str, ig_account_id: int):
         "SELECT * FROM kb_services WHERE ig_account_id=? ORDER BY id", (ig_account_id,)
     ).fetchall()
     conn.close()
-    normalized = text.lower()
+    normalized = _norm(text)
 
     # Bir nechta xizmat nomida uchraydigan so'zlar ("konsultatsiyasi", "uzi",
     # "tahlili") AJRATUVCHI emas — ular bo'yicha moslashtirilsa, mijoz "konsultatsiya
@@ -337,7 +368,7 @@ def match_kb_service(text: str, ig_account_id: int):
     # Shuning uchun faqat bitta xizmatda uchraydigan so'zlar hisobga olinadi.
     word_counts = {}
     for s in services:
-        for w in set(s["name"].lower().split()):
+        for w in set(_norm(s["name"]).split()):
             if len(w) >= 4:
                 word_counts[w] = word_counts.get(w, 0) + 1
 
@@ -346,13 +377,13 @@ def match_kb_service(text: str, ig_account_id: int):
         #    bular ko'p so'zli bo'lishi mumkin, shuning uchun to'liq matndan
         #    qidiriladi.
         for kw in (service["keywords"] or "").split(","):
-            kw = kw.strip().lower()
+            kw = _norm(kw.strip())
             if kw and kw in normalized:
                 return service
         # 2) Sinonim topilmasa, xizmat nomining AJRATUVCHI so'zlari bo'yicha
         #    (imlo xatolarini kechirib) qidiriladi.
         name_words = [
-            w for w in service["name"].lower().split()
+            w for w in _norm(service["name"]).split()
             if len(w) >= 4 and word_counts.get(w, 0) == 1
         ]
         if name_words and _words_match(name_words, text_words):
@@ -403,13 +434,13 @@ def match_kb_doctor(text: str, ig_account_id: int):
         "SELECT * FROM kb_doctors WHERE ig_account_id=? ORDER BY id", (ig_account_id,)
     ).fetchall()
     conn.close()
-    normalized = text.lower()
+    normalized = _norm(text)
     for doctor in doctors:
         for kw in (doctor["keywords"] or "").split(","):
-            kw = kw.strip().lower()
+            kw = _norm(kw.strip())
             if kw and kw in normalized:
                 return doctor
-        name_words = [w for w in doctor["full_name"].lower().split() if len(w) >= 3]
+        name_words = [w for w in _norm(doctor["full_name"]).split() if len(w) >= 3]
         if name_words and _words_match(name_words, text_words):
             return doctor
     return None
@@ -436,11 +467,11 @@ def set_ig_account_ai_enabled(account_id: int, enabled: bool):
     conn.close()
 
 
-def set_ig_account_replies(account_id: int, greeting: str, fallback: str):
+def set_ig_account_replies(account_id: int, greeting: str, fallback: str, price_unknown: str = ""):
     conn = get_conn()
     conn.execute(
-        "UPDATE ig_accounts SET greeting_reply=?, fallback_reply=? WHERE id=?",
-        (greeting, fallback, account_id),
+        "UPDATE ig_accounts SET greeting_reply=?, fallback_reply=?, price_unknown_reply=? WHERE id=?",
+        (greeting, fallback, price_unknown, account_id),
     )
     conn.commit()
     conn.close()

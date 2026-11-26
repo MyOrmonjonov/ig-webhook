@@ -340,13 +340,27 @@ DEFAULT_GREETING_REPLY = "Assalomu alaykum! 😊 Sizga qanday yordam bera olamiz
 # grammatik xato yoki yarim qolgan gaplar yozib qo'ydi — ishonchlilik muhimroq.
 DEFAULT_FALLBACK_REPLY = (
     "Kechirasiz, bu savolingizga aniq javob bera olmadim. 🙏 Operatorlarimiz tez orada siz bilan "
-    "bog'lanadi. Tezroq ma'lumot olish uchun call-markazimizga murojaat qilishingiz mumkin: "
-    "1183, 1051, 1831."
+    "bog'lanadi. Tezroq ma'lumot olish uchun call-markazimizga murojaat qilishingiz mumkin: 1831."
 )
 
+# Xizmat jadvalda bor, lekin narxi to'ldirilmagan holat uchun. {xizmat} —
+# o'rniga xizmat nomi qo'yiladi. Bu matn ham paneldan tahrirlanadi, chunki
+# ilgari u kodga qattiq yozilgani uchun telefon raqami o'zgarganda ESKI
+# raqamlar mijozlarga ketaverardi.
+DEFAULT_PRICE_UNKNOWN_REPLY = (
+    "Ha, bizda {xizmat} mavjud. Aniq narxni bilish uchun call-markazimizga murojaat qiling: 1831."
+)
+
+# Taqqoslash db._norm() orqali amalga oshadi: kirill lotinga o'giriladi va
+# apostroflar tushiriladi. Shuning uchun bu yerda faqat LOTIN ko'rinishlari
+# kerak — "Ассалому алейкум" ham shu ro'yxatga tushadi.
 GREETINGS = {
-    "salom", "assalomu alaykum", "assalom alaykum", "salom!", "salomlar",
-    "hi", "hello", "hey", "привет", "здравствуйте",
+    "salom", "salomlar", "assalom", "assalomu alaykum", "assalom alaykum",
+    "assalomu aleykum", "assalom aleykum", "assalomalaykum", "assalomaleykum",
+    "assalomu alaykum va rahmatullohi va barakatuh",
+    "hi", "hello", "hey",
+    # Ruscha salomlashishlar (transliteratsiyadan keyingi ko'rinishi)
+    "privet", "zdravstvuyte", "zdrastvuyte", "dobriy den", "dobriy vecher",
 }
 
 
@@ -363,7 +377,7 @@ def is_greeting_only(text: str) -> bool:
     """Mijoz xabari faqat salomlashishdan iborat bo'lsa True. Bunday xabarlar
     tuzilgan jadvallardagi (faktlar/xizmatlar/shifokorlar) hech biriga mos
     kelmaydi, shuning uchun alohida, qotib qolgan (hardcoded) javob beramiz."""
-    normalized = text.strip().lower().strip("!.,? ")
+    normalized = db._norm(text).strip().strip("!.,? ")
     return normalized in GREETINGS
 
 
@@ -418,10 +432,10 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str):
         else:
             # Narx jadvalda to'ldirilmagan: narxni O'YLAB TOPMAYMIZ. Mijozga
             # xizmat borligini aytib, aniq narx uchun call-markazga yo'naltiramiz.
-            answer = (
-                f"Ha, bizda {service_match['name']} mavjud.{desc} "
-                "Aniq narxni bilish uchun call-markazimizga murojaat qiling: 1183, 1051, 1831."
-            )
+            template = (account["price_unknown_reply"] or "").strip() or DEFAULT_PRICE_UNKNOWN_REPLY
+            answer = template.replace("{xizmat}", service_match["name"])
+            if desc:
+                answer = f"{answer}{desc}"
     elif doctor_match:
         answer = f"{doctor_match['full_name']} — ish vaqti: {doctor_match['schedule']}."
     elif fact_match:
@@ -702,13 +716,14 @@ def api_get_ai_settings():
     account_id = request.args.get("account", type=int)
     account = db.get_ig_account(account_id) if account_id else None
     if not account:
-        return jsonify({"enabled": False, "greeting_reply": "", "fallback_reply": ""})
+        return jsonify({"enabled": False, "greeting_reply": "", "fallback_reply": "", "price_unknown_reply": ""})
     return jsonify({
         "enabled": bool(account["ai_enabled"]),
         # Bo'sh bo'lsa standart matn ko'rsatiladi, shunda admin nimani
         # tahrirlayotganini ko'rib turadi.
         "greeting_reply": (account["greeting_reply"] or "").strip() or DEFAULT_GREETING_REPLY,
         "fallback_reply": (account["fallback_reply"] or "").strip() or DEFAULT_FALLBACK_REPLY,
+        "price_unknown_reply": (account["price_unknown_reply"] or "").strip() or DEFAULT_PRICE_UNKNOWN_REPLY,
     })
 
 
@@ -722,11 +737,12 @@ def api_set_ai_settings():
         return jsonify({"error": "account majburiy"}), 400
     if "enabled" in body:
         db.set_ig_account_ai_enabled(account_id, bool(body.get("enabled")))
-    if "greeting_reply" in body or "fallback_reply" in body:
+    if any(k in body for k in ("greeting_reply", "fallback_reply", "price_unknown_reply")):
         db.set_ig_account_replies(
             account_id,
             (body.get("greeting_reply") or "").strip(),
             (body.get("fallback_reply") or "").strip(),
+            (body.get("price_unknown_reply") or "").strip(),
         )
     return jsonify({"status": "saved"})
 

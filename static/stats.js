@@ -85,6 +85,7 @@ async function loadAiSettings() {
   document.getElementById("aiEnabledLabel").textContent = data.enabled ? "Yoqilgan" : "O'chirilgan";
   document.getElementById("greetingReply").value = data.greeting_reply || "";
   document.getElementById("fallbackReply").value = data.fallback_reply || "";
+  document.getElementById("priceUnknownReply").value = data.price_unknown_reply || "";
   aiSettingsLoadedOnce = true;
   loadKbFacts();
   loadKbServices();
@@ -221,14 +222,15 @@ function escapeAttr(s) {
 document.getElementById("saveRepliesBtn").addEventListener("click", async () => {
   const greeting_reply = document.getElementById("greetingReply").value.trim();
   const fallback_reply = document.getElementById("fallbackReply").value.trim();
-  if (!greeting_reply || !fallback_reply) {
+  const price_unknown_reply = document.getElementById("priceUnknownReply").value.trim();
+  if (!greeting_reply || !fallback_reply || !price_unknown_reply) {
     showGlobalToast("Ikkala matn ham to'ldirilishi kerak.", true);
     return;
   }
   const res = await fetch("/settings/ai", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ account: aiPanelAccountId, greeting_reply, fallback_reply }),
+    body: JSON.stringify({ account: aiPanelAccountId, greeting_reply, fallback_reply, price_unknown_reply }),
   });
   if (!res.ok) { showGlobalToast("Saqlashda xatolik.", true); return; }
   const saved = document.getElementById("repliesSaved");
