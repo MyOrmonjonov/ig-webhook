@@ -169,6 +169,7 @@ const kbServicesTable = makeKbTable({
   fields: [
     { key: "name", placeholder: "masalan: Kardiolog konsultatsiyasi" },
     { key: "price", placeholder: "300 000 so'm" },
+    { key: "keywords", placeholder: "yurak, yurak doktori, kardiolog", required: false },
     { key: "description", placeholder: "qo'shimcha izoh (ixtiyoriy)", required: false },
   ],
 });
@@ -179,6 +180,7 @@ const kbDoctorsTable = makeKbTable({
   fields: [
     { key: "full_name", placeholder: "Ism Familiya" },
     { key: "schedule", placeholder: "Dush-Juma, 09:00-17:00" },
+    { key: "keywords", placeholder: "nevrolog, asab shifokori", required: false },
   ],
 });
 

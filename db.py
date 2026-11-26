@@ -1,9 +1,14 @@
 import difflib
+import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-DB_PATH = Path(__file__).parent / "inbox.db"
+# Serverda baza alohida papkada (volume) saqlanadi — WAL rejimi bazaning
+# yonida `-wal`/`-shm` fayllarini ham yaratadi, shuning uchun bitta fayl emas,
+# butun PAPKA ulanishi shart (aks holda konteyner o'chirilganda WAL'dagi
+# so'nggi yozuvlar yo'qolishi mumkin edi).
+DB_PATH = Path(os.environ.get("DB_PATH") or (Path(__file__).parent / "inbox.db"))
 
 
 def now_str() -> str:
@@ -130,8 +135,16 @@ def get_sla_minutes() -> int:
 
 
 def get_conn():
-    conn = sqlite3.connect(DB_PATH)
+    # timeout — yozish uchun qulf band bo'lsa, darrov xato bermay kutadi.
+    # Bu kerak, chunki AI javob/baholash fon oqimlari veb-so'rovlar bilan
+    # bir vaqtda yozadi; aks holda "database is locked" xatosi chiqardi.
+    conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
+    # WAL: o'qish va yozish bir-birini bloklamaydi (panel har 3-4 soniyada
+    # so'rov yuboradi, shu payt webhook yozayotgan bo'lishi mumkin).
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
 
@@ -145,6 +158,11 @@ MIGRATIONS = [
     "ALTER TABLE kb_facts ADD COLUMN ig_account_id INTEGER",
     "ALTER TABLE kb_services ADD COLUMN ig_account_id INTEGER",
     "ALTER TABLE kb_doctors ADD COLUMN ig_account_id INTEGER",
+    # Xizmat nomining o'zi yetarli emas: mijoz "yurak doktori" deb yozsa,
+    # "Kardiolog konsultatsiyasi" topilmaydi. Shuning uchun admin har bir
+    # xizmatga o'z sinonimlarini yozib qo'yishi mumkin (kb_facts'dagi kabi).
+    "ALTER TABLE kb_services ADD COLUMN keywords TEXT",
+    "ALTER TABLE kb_doctors ADD COLUMN keywords TEXT",
 ]
 
 
@@ -211,10 +229,18 @@ def match_kb_fact(text: str, ig_account_id: int):
     conn = get_conn()
     facts = conn.execute("SELECT * FROM kb_facts WHERE ig_account_id=? ORDER BY id", (ig_account_id,)).fetchall()
     conn.close()
+    text_words = _words(text)
     for fact in facts:
         keywords = [k.strip().lower() for k in fact["keywords"].split(",") if k.strip()]
-        if any(kw in normalized for kw in keywords):
-            return fact
+        for kw in keywords:
+            if kw in normalized:
+                return fact
+            # To'g'ridan-to'g'ri mos kelmasa, o'zbekcha qo'shimchalarni hisobga
+            # olib tekshiramiz: "ish vaqti" kalit so'zi "ish VAQTLARI qachon"
+            # degan savolga ham mos kelishi kerak.
+            kw_words = kw.split()
+            if kw_words and all(_stem_match(w, text_words) for w in kw_words):
+                return fact
     return None
 
 
@@ -225,11 +251,11 @@ def list_kb_services(ig_account_id: int):
     return rows
 
 
-def add_kb_service(name: str, price: str, description: str, ig_account_id: int) -> int:
+def add_kb_service(name: str, price: str, description: str, ig_account_id: int, keywords: str = "") -> int:
     conn = get_conn()
     cur = conn.execute(
-        "INSERT INTO kb_services (name, price, description, ig_account_id) VALUES (?, ?, ?, ?)",
-        (name, price, description, ig_account_id),
+        "INSERT INTO kb_services (name, price, description, keywords, ig_account_id) VALUES (?, ?, ?, ?, ?)",
+        (name, price, description, keywords, ig_account_id),
     )
     conn.commit()
     service_id = cur.lastrowid
@@ -237,10 +263,11 @@ def add_kb_service(name: str, price: str, description: str, ig_account_id: int) 
     return service_id
 
 
-def update_kb_service(service_id: int, name: str, price: str, description: str):
+def update_kb_service(service_id: int, name: str, price: str, description: str, keywords: str = ""):
     conn = get_conn()
     conn.execute(
-        "UPDATE kb_services SET name=?, price=?, description=? WHERE id=?", (name, price, description, service_id)
+        "UPDATE kb_services SET name=?, price=?, description=?, keywords=? WHERE id=?",
+        (name, price, description, keywords, service_id),
     )
     conn.commit()
     conn.close()
@@ -259,6 +286,22 @@ def _words(text: str) -> set:
     # degan BOSHQA so'zning ichiga tasodifan "mos kelib qolmasligi" uchun
     # (oddiy substring tekshiruvi buni xato moslashtirib yuborardi).
     return {w.strip(".,!?\"'()") for w in text.lower().split()}
+
+
+def _stem_match(kw_word: str, text_words) -> bool:
+    """O'zbekcha qo'shimchalarni kechiradigan so'z taqqoslash.
+
+    "vaqti" va "vaqtlari" — bir xil o'zak ("vaqt"), lekin oddiy taqqoslashda
+    mos kelmaydi. Shuning uchun so'zlarning boshi (o'zagi) solishtiriladi.
+    Qisqa so'zlar (3 harfdan kam o'zak) tasodifan mos kelib qolmasligi uchun
+    ular to'liq tengligi talab qilinadi.
+    """
+    if kw_word in text_words:
+        return True
+    if len(kw_word) < 4:
+        return False
+    stem = kw_word[:4]
+    return any(len(tw) >= 4 and tw.startswith(stem) for tw in text_words)
 
 
 def _words_match(name_words, text_words) -> bool:
@@ -281,8 +324,32 @@ def match_kb_service(text: str, ig_account_id: int):
         "SELECT * FROM kb_services WHERE ig_account_id=? ORDER BY id", (ig_account_id,)
     ).fetchall()
     conn.close()
+    normalized = text.lower()
+
+    # Bir nechta xizmat nomida uchraydigan so'zlar ("konsultatsiyasi", "uzi",
+    # "tahlili") AJRATUVCHI emas — ular bo'yicha moslashtirilsa, mijoz "konsultatsiya
+    # narxi qancha" deganda tasodifan BIRINCHI konsultatsiya chiqib ketardi.
+    # Shuning uchun faqat bitta xizmatda uchraydigan so'zlar hisobga olinadi.
+    word_counts = {}
+    for s in services:
+        for w in set(s["name"].lower().split()):
+            if len(w) >= 4:
+                word_counts[w] = word_counts.get(w, 0) + 1
+
     for service in services:
-        name_words = [w for w in service["name"].lower().split() if len(w) >= 4]
+        # 1) Admin yozgan sinonimlar ("yurak, yurak doktori, kardiolog") —
+        #    bular ko'p so'zli bo'lishi mumkin, shuning uchun to'liq matndan
+        #    qidiriladi.
+        for kw in (service["keywords"] or "").split(","):
+            kw = kw.strip().lower()
+            if kw and kw in normalized:
+                return service
+        # 2) Sinonim topilmasa, xizmat nomining AJRATUVCHI so'zlari bo'yicha
+        #    (imlo xatolarini kechirib) qidiriladi.
+        name_words = [
+            w for w in service["name"].lower().split()
+            if len(w) >= 4 and word_counts.get(w, 0) == 1
+        ]
         if name_words and _words_match(name_words, text_words):
             return service
     return None
@@ -295,11 +362,11 @@ def list_kb_doctors(ig_account_id: int):
     return rows
 
 
-def add_kb_doctor(full_name: str, schedule: str, ig_account_id: int) -> int:
+def add_kb_doctor(full_name: str, schedule: str, ig_account_id: int, keywords: str = "") -> int:
     conn = get_conn()
     cur = conn.execute(
-        "INSERT INTO kb_doctors (full_name, schedule, ig_account_id) VALUES (?, ?, ?)",
-        (full_name, schedule, ig_account_id),
+        "INSERT INTO kb_doctors (full_name, schedule, keywords, ig_account_id) VALUES (?, ?, ?, ?)",
+        (full_name, schedule, keywords, ig_account_id),
     )
     conn.commit()
     doctor_id = cur.lastrowid
@@ -307,9 +374,12 @@ def add_kb_doctor(full_name: str, schedule: str, ig_account_id: int) -> int:
     return doctor_id
 
 
-def update_kb_doctor(doctor_id: int, full_name: str, schedule: str):
+def update_kb_doctor(doctor_id: int, full_name: str, schedule: str, keywords: str = ""):
     conn = get_conn()
-    conn.execute("UPDATE kb_doctors SET full_name=?, schedule=? WHERE id=?", (full_name, schedule, doctor_id))
+    conn.execute(
+        "UPDATE kb_doctors SET full_name=?, schedule=?, keywords=? WHERE id=?",
+        (full_name, schedule, keywords, doctor_id),
+    )
     conn.commit()
     conn.close()
 
@@ -328,7 +398,12 @@ def match_kb_doctor(text: str, ig_account_id: int):
         "SELECT * FROM kb_doctors WHERE ig_account_id=? ORDER BY id", (ig_account_id,)
     ).fetchall()
     conn.close()
+    normalized = text.lower()
     for doctor in doctors:
+        for kw in (doctor["keywords"] or "").split(","):
+            kw = kw.strip().lower()
+            if kw and kw in normalized:
+                return doctor
         name_words = [w for w in doctor["full_name"].lower().split() if len(w) >= 3]
         if name_words and _words_match(name_words, text_words):
             return doctor

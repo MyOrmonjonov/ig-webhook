@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import sys
 import threading
@@ -14,6 +15,13 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)-7s %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+log = logging.getLogger("ijm")
 
 import requests
 from dotenv import load_dotenv
@@ -98,18 +106,32 @@ def webhook_receive():
 
     payload = request.get_json(silent=True) or {}
     for entry in payload.get("entry", []):
-        # entry["id"] — xabarni QABUL QILGAN Instagram biznes akkaunt ID'si. Shu orqali
-        # bir nechta akkaunt bitta webhookka ulangan bo'lsa ham, to'g'ri akkauntga
-        # (va uning access_token'iga) yo'naltiramiz.
-        account = db.get_ig_account_by_business_id(entry.get("id", ""))
-        if not account:
-            print(f"[WEBHOOK] tanilmagan akkaunt uchun hodisa, e'tiborsiz qoldirildi: {entry.get('id')}")
-            continue
-        for change in entry.get("changes", []):
-            if change.get("field") == "comments":
-                handle_comment(change.get("value", {}), account)
-        for messaging_event in entry.get("messaging", []):
-            handle_dm(messaging_event, account)
+        # HAR BIR hodisa alohida try ichida qayta ishlanadi. Bitta buzuq/kutilmagan
+        # hodisa butun so'rovni 500 bilan yiqitsa, Meta uni qayta-qayta yuboraveradi
+        # va shu orada BOSHQA mijozlarning xabarlari ham yo'qoladi — bu bir marta
+        # real sodir bo'lgan (UnicodeEncodeError). Shuning uchun xatoni log qilamiz,
+        # lekin webhookka doim 200 qaytaramiz.
+        try:
+            # entry["id"] — xabarni QABUL QILGAN Instagram biznes akkaunt ID'si. Shu orqali
+            # bir nechta akkaunt bitta webhookka ulangan bo'lsa ham, to'g'ri akkauntga
+            # (va uning access_token'iga) yo'naltiramiz.
+            account = db.get_ig_account_by_business_id(entry.get("id", ""))
+            if not account:
+                log.warning("tanilmagan akkaunt uchun hodisa, e'tiborsiz qoldirildi: %s", entry.get("id"))
+                continue
+            for change in entry.get("changes", []):
+                if change.get("field") == "comments":
+                    try:
+                        handle_comment(change.get("value", {}), account)
+                    except Exception:
+                        log.exception("kommentni qayta ishlashda xatolik")
+            for messaging_event in entry.get("messaging", []):
+                try:
+                    handle_dm(messaging_event, account)
+                except Exception:
+                    log.exception("DM'ni qayta ishlashda xatolik")
+        except Exception:
+            log.exception("webhook entry'sini qayta ishlashda xatolik")
 
     return jsonify({"status": "ok"}), 200
 
@@ -149,13 +171,13 @@ def store_incoming(channel: str, customer_ig_id: str, text: str, raw_id: str | N
         # Meta webhook'i ba'zan bir xil hodisani qayta yuboradi (masalan javob
         # kechikkanda retry qiladi). Shuni oldini olmasak, bir xil xabarga AI
         # ikki marta ishlab, ikkita bir xil javob yuboradi.
-        print(f"[IN] {account['label']} | {channel} | takroriy hodisa, e'tiborsiz qoldirildi: {raw_id}")
+        log.info("[IN] %s | %s | takroriy hodisa, e'tiborsiz qoldirildi: %s", account["label"], channel, raw_id)
         return
     conversation = db.find_open_conversation(channel, customer_ig_id, account["id"], post_ref)
     conversation_id = conversation["id"] if conversation else db.create_conversation(channel, customer_ig_id, account["id"], post_ref)
     db.add_message(conversation_id, "customer", text, raw_id)
     ensure_customer_cached(customer_ig_id, account["access_token"])
-    print(f"[IN] {account['label']} | {channel} | conv={conversation_id} | {customer_ig_id}: {text}")
+    log.info("[IN] %s | %s | conv=%s | %s: %s", account["label"], channel, conversation_id, customer_ig_id, text)
     threading.Thread(target=try_ai_auto_reply, args=(conversation_id, text), daemon=True).start()
 
 
@@ -168,7 +190,7 @@ def _raise_graph_error(resp: requests.Response):
         message = resp.json().get("error", {}).get("message", resp.text)
     except ValueError:
         message = resp.text
-    print(f"[GRAPH ERROR] {resp.status_code} {message}")
+    log.error("[GRAPH] %s %s", resp.status_code, message)
     raise GraphAPIError(message)
 
 
@@ -220,7 +242,7 @@ def ensure_customer_cached(ig_id: str, access_token: str):
     try:
         data = graph_get(ig_id, access_token, fields="name,username,profile_pic")
     except requests.HTTPError as e:
-        print(f"[PROFILE] {ig_id} olinmadi: {e}")
+        log.warning("[PROFILE] %s olinmadi: %s", ig_id, e)
         return
     db.upsert_customer(ig_id, data.get("username"), data.get("name"), data.get("profile_pic"))
 
@@ -235,11 +257,12 @@ def score_reply_with_ai(customer_text: str, operator_text: str):
         f"Mijoz xabari: {customer_text}\n"
         f"Operator javobi: {operator_text}"
     )
-    resp = requests.post(
-        OLLAMA_URL,
-        json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "format": "json"},
-        timeout=60,
-    )
+    with OLLAMA_LOCK:
+        resp = requests.post(
+            OLLAMA_URL,
+            json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "format": "json"},
+            timeout=60,
+        )
     resp.raise_for_status()
     result = json.loads(resp.json()["response"])
     tone = max(1, min(5, int(result.get("tone", 3))))
@@ -257,7 +280,7 @@ def run_ai_scoring(message_id: int, conversation_id: int, operator_text: str):
         tone, completeness, overall, violation, reasoning = score_reply_with_ai(customer_text, operator_text)
         db.save_ai_score(message_id, tone, completeness, overall, violation, reasoning)
     except Exception as e:
-        print(f"[AI] {message_id} uchun baholash muvaffaqiyatsiz: {e}")
+        log.warning("[AI] %s uchun baholash muvaffaqiyatsiz: %s", message_id, e)
 
 
 AI_BOT_NAME = "AI yordamchisi"
@@ -297,21 +320,15 @@ def is_greeting_only(text: str) -> bool:
     return normalized in GREETINGS
 
 
-def _ollama_generate(prompt: str, temperature: float = 0, num_predict: int | None = None) -> str:
-    options = {"temperature": temperature}
-    if num_predict:
-        options["num_predict"] = num_predict
-    with OLLAMA_LOCK:
-        resp = requests.post(
-            OLLAMA_URL,
-            json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "options": options},
-            timeout=60,
-        )
-    resp.raise_for_status()
-    return resp.json()["response"]
-
-
 def try_ai_auto_reply(conversation_id: int, customer_text: str):
+    """Mijozga yuboriladigan javobni tanlaydi.
+
+    MUHIM: bu yo'lda LLM UMUMAN ishlatilmaydi. Javob yo admin to'ldirgan
+    jadvallardan (faktlar / xizmatlar / shifokorlar) olinadi, yo oldindan
+    yozilgan qat'iy matn bo'ladi. Shu sababli model qanchalik zaif bo'lsa ham,
+    mijozga hech qachon o'ylab topilgan ("hallyutsinatsiya") javob ketmaydi.
+    LLM faqat ichki sifat bahosi uchun (score_reply_with_ai) ishlatiladi.
+    """
     conn = db.get_conn()
     conversation = conn.execute("SELECT * FROM conversations WHERE id=?", (conversation_id,)).fetchone()
     last_comment = conn.execute(
@@ -323,7 +340,7 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str):
         return
     account = db.get_ig_account(conversation["ig_account_id"])
     if not account:
-        print(f"[AI-AUTO] conv={conversation_id}: akkaunt topilmadi, o'tkazib yuborildi")
+        log.warning("[AI-AUTO] conv=%s: akkaunt topilmadi, o'tkazib yuborildi", conversation_id)
         return
     if not account["ai_enabled"]:
         # AI yoqish/o'chirish HAR BIR akkaunt uchun alohida — bitta akkauntda
@@ -341,17 +358,28 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str):
         # "o'ynashmaydi" — bunday xabarlarga umuman aralashmaydi, operatorga
         # qoldiradi (barcha kanallarda: komment, DM, story).
         return
+    # Tartib muhim: ANIQ narsa (xizmat/shifokor) umumiy faktdan ustun turadi.
+    # Masalan "Dermatolog konsultatsiyasi qancha" — bu aniq xizmat, shuning
+    # uchun "Konsultatsiya narxlari (umumiy)" faktidan oldin tekshiriladi.
     if is_greeting_only(customer_text):
         answer = GREETING_REPLY
-    elif fact_match:
-        # Tez-tez so'raladigan savollar (ish vaqti, manzil va h.k.) tuzilgan
-        # jadvalda (kb_facts) oldindan tayyor javobi bilan saqlangan.
-        answer = fact_match["answer"]
     elif service_match:
         desc = f" {service_match['description']}" if service_match["description"] else ""
-        answer = f"{service_match['name']} narxi — {service_match['price']}.{desc}"
+        price = (service_match["price"] or "").strip()
+        if price:
+            answer = f"{service_match['name']} narxi — {price}.{desc}"
+        else:
+            # Narx jadvalda to'ldirilmagan: narxni O'YLAB TOPMAYMIZ. Mijozga
+            # xizmat borligini aytib, aniq narx uchun call-markazga yo'naltiramiz.
+            answer = (
+                f"Ha, bizda {service_match['name']} mavjud.{desc} "
+                "Aniq narxni bilish uchun call-markazimizga murojaat qiling: 1183, 1051, 1831."
+            )
     elif doctor_match:
         answer = f"{doctor_match['full_name']} — ish vaqti: {doctor_match['schedule']}."
+    elif fact_match:
+        # Umumiy savollar (ish vaqti, manzil, aloqa) — tayyor javobi bilan.
+        answer = fact_match["answer"]
     else:
         # Hech bir tuzilgan jadvalda (faktlar/xizmatlar/shifokorlar) mos
         # narsa topilmasa, mijozni javobsiz qoldirmaymiz — qisqa raqamga
@@ -368,7 +396,7 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str):
                 return
             reply_to_comment(last_comment["raw_id"], answer, account)
     except GraphAPIError as e:
-        print(f"[AI-AUTO] {conversation_id} yuborishda xatolik: {e}")
+        log.error("[AI-AUTO] conv=%s yuborishda xatolik: %s", conversation_id, e)
         return
 
     message_id = db.add_message(conversation_id, "operator", answer, operator_name=AI_BOT_NAME)
@@ -381,7 +409,7 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str):
         target=run_ai_scoring, args=(message_id, conversation_id, answer), daemon=True
     ).start()
     outcome = "qisqa raqamga yonaltirildi" if is_fallback else "avtomatik javob yuborildi"
-    print(f"[AI-AUTO] conv={conversation_id}: {outcome}")
+    log.info("[AI-AUTO] conv=%s: %s", conversation_id, outcome)
 
 
 def ensure_post_cached(media_id: str, access_token: str):
@@ -391,7 +419,7 @@ def ensure_post_cached(media_id: str, access_token: str):
         data = graph_get(media_id, access_token, fields="caption,media_type,media_url,thumbnail_url,permalink")
     except requests.HTTPError as e:
         # Story'lar 24 soatdan keyin API orqali olinmaydi — bu kutilgan holat.
-        print(f"[POST] {media_id} olinmadi: {e}")
+        log.warning("[POST] %s olinmadi: %s", media_id, e)
         return
     thumb = data.get("thumbnail_url") or data.get("media_url")
     db.upsert_post(media_id, data.get("caption"), thumb, data.get("permalink"))
@@ -705,10 +733,13 @@ def api_create_kb_service():
     name = (body.get("name") or "").strip()
     price = (body.get("price") or "").strip()
     description = (body.get("description") or "").strip()
+    keywords = (body.get("keywords") or "").strip()
     account_id = body.get("account")
-    if not name or not price or not account_id:
-        return jsonify({"error": "name, price, account majburiy"}), 400
-    service_id = db.add_kb_service(name, price, description, account_id)
+    # price ataylab majburiy emas: narxi hali aniqlanmagan yo'nalishlarni ham
+    # kiritib qo'yish mumkin — AI "bor, narxni call-markazdan so'rang" deydi.
+    if not name or not account_id:
+        return jsonify({"error": "name va account majburiy"}), 400
+    service_id = db.add_kb_service(name, price, description, account_id, keywords)
     return jsonify({"id": service_id}), 201
 
 
@@ -720,9 +751,10 @@ def api_update_kb_service(service_id: int):
     name = (body.get("name") or "").strip()
     price = (body.get("price") or "").strip()
     description = (body.get("description") or "").strip()
-    if not name or not price:
-        return jsonify({"error": "name va price majburiy"}), 400
-    db.update_kb_service(service_id, name, price, description)
+    keywords = (body.get("keywords") or "").strip()
+    if not name:
+        return jsonify({"error": "name majburiy"}), 400
+    db.update_kb_service(service_id, name, price, description, keywords)
     return jsonify({"status": "saved"})
 
 
@@ -751,10 +783,11 @@ def api_create_kb_doctor():
     body = request.get_json(force=True)
     full_name = (body.get("full_name") or "").strip()
     schedule = (body.get("schedule") or "").strip()
+    keywords = (body.get("keywords") or "").strip()
     account_id = body.get("account")
     if not full_name or not schedule or not account_id:
         return jsonify({"error": "full_name, schedule, account majburiy"}), 400
-    doctor_id = db.add_kb_doctor(full_name, schedule, account_id)
+    doctor_id = db.add_kb_doctor(full_name, schedule, account_id, keywords)
     return jsonify({"id": doctor_id}), 201
 
 
@@ -765,9 +798,10 @@ def api_update_kb_doctor(doctor_id: int):
     body = request.get_json(force=True)
     full_name = (body.get("full_name") or "").strip()
     schedule = (body.get("schedule") or "").strip()
+    keywords = (body.get("keywords") or "").strip()
     if not full_name or not schedule:
         return jsonify({"error": "full_name va schedule majburiy"}), 400
-    db.update_kb_doctor(doctor_id, full_name, schedule)
+    db.update_kb_doctor(doctor_id, full_name, schedule, keywords)
     return jsonify({"status": "saved"})
 
 
