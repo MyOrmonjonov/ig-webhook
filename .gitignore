@@ -1,0 +1,7 @@
+.env
+inbox.db
+*.log
+__pycache__/
+*.pyc
+_seed*.py
+_migrate*.py

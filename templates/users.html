@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operatorlar — Ijtimoiy Javob Markazi</title>
+<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/stats.css">
+</head>
+<body class="stats-body">
+
+<div class="shell" id="shell">
+
+  <div class="nav-scrim" id="navScrim"></div>
+
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark">IJ</span>
+      <span class="brand-name">Ijtimoiy Javob Markazi</span>
+    </div>
+    <nav class="sidebar-nav">
+      <a class="side-link" href="/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+        Inbox
+      </a>
+      <a class="side-link" href="/stats">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+        Statistika
+      </a>
+      <a class="side-link active" href="/users">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        Operatorlar
+      </a>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="user-row">
+        <span class="user-avatar">{{ username[0]|upper }}</span>
+        <div><span class="user-badge">{{ username }} · Admin</span></div>
+      </div>
+      <div class="sidebar-actions">
+        <button class="theme-toggle" id="themeToggle" title="Mavzuni almashtirish"></button>
+        <a class="btn-ghost" href="/logout">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          Chiqish
+        </a>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-area">
+<main class="stats-page">
+
+  <div class="page-head">
+    <button class="mobile-nav-toggle" id="mobileNavToggle" aria-label="Menyu">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+    </button>
+    <div>
+      <h1>Operatorlar</h1>
+      <p>Admin va operator hisoblarini shu yerdan boshqarasiz.</p>
+    </div>
+  </div>
+
+  <section class="panel">
+    <h2>Yangi hisob qo'shish</h2>
+    <form class="user-form" id="userForm">
+      <input type="text" id="newUsername" placeholder="Foydalanuvchi nomi" required>
+      <input type="password" id="newPassword" placeholder="Parol (kamida 6 belgi)" minlength="6" required>
+      <select id="newRole">
+        <option value="operator">Operator</option>
+        <option value="admin">Admin</option>
+      </select>
+      <button type="submit">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+        Qo'shish
+      </button>
+    </form>
+    <div class="form-error" id="userFormError" hidden></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Hisoblar ro'yxati</h2>
+      <div class="search-field compact">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="text" id="userSearch" placeholder="Qidirish…">
+      </div>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Operator</th>
+            <th>Rol</th>
+            <th>Suhbatlar</th>
+            <th>Javoblar</th>
+            <th>O'rtacha FRT</th>
+            <th>Yaratilgan</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="userRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+  </div>
+
+</div>
+
+<script src="/static/theme.js"></script>
+<script src="/static/users.js"></script>
+</body>
+</html>

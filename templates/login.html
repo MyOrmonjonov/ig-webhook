@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kirish — Ijtimoiy Javob Markazi</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div class="login-wrap">
+  <form class="login-card" method="post" action="/login">
+    <div class="login-brand">
+      <span class="brand-mark">IJ</span>
+      <span class="brand-name">Ijtimoiy Javob Markazi</span>
+    </div>
+
+    {% if first_run %}
+    <h1>Birinchi admin hisobini yarating</h1>
+    <p>Bu tizimda hali hech kim ro'yxatdan o'tmagan. Quyida kiritgan ma'lumotlar bilan <b>admin</b> hisobi yaratiladi.</p>
+    {% else %}
+    <h1>Tizimga kirish</h1>
+    <p>Login va parolingizni kiriting.</p>
+    {% endif %}
+
+    {% if error %}
+    <div class="login-error">{{ error }}</div>
+    {% endif %}
+
+    <label for="username">Foydalanuvchi nomi</label>
+    <input type="text" id="username" name="username" autocomplete="username" required autofocus>
+
+    <label for="password">Parol</label>
+    <input type="password" id="password" name="password" autocomplete="current-password" required minlength="6">
+
+    <button type="submit">{{ "Admin hisobini yaratish" if first_run else "Kirish" }}</button>
+  </form>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operator paneli — Ijtimoiy Javob Markazi</title>
+<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div class="shell" id="shell">
+
+  <div class="nav-scrim" id="navScrim"></div>
+
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark">IJ</span>
+      <span class="brand-name">Ijtimoiy Javob Markazi</span>
+    </div>
+    <div class="account-switch">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>
+      <select id="accountSelect"><option value="">Barcha akkauntlar</option></select>
+    </div>
+    <nav class="sidebar-nav">
+      <a class="side-link active" href="/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+        Inbox
+      </a>
+      {% if role == 'admin' %}
+      <a class="side-link" href="/stats">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+        Statistika
+      </a>
+      <a class="side-link" href="/users">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        Operatorlar
+      </a>
+      {% endif %}
+    </nav>
+    <div class="sidebar-foot">
+      {% if role == 'admin' %}
+      <button class="btn-ghost" id="syncBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+        Tarixni sinxronlash
+      </button>
+      {% endif %}
+      <div class="user-row">
+        <span class="user-avatar">{{ username[0]|upper }}</span>
+        <div>
+          <div class="user-badge">{{ username }}</div>
+          <span class="conn-label" id="connLabel"><span class="conn-dot" id="connDot" title="Ulanish holati"></span> Ulanmoqda…</span>
+        </div>
+      </div>
+      <div class="sidebar-actions">
+        <button class="theme-toggle" id="themeToggle" title="Mavzuni almashtirish"></button>
+        <a class="btn-ghost" href="/logout">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          Chiqish
+        </a>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-area">
+
+  <div class="toast toast-global" id="globalToast" hidden></div>
+
+  <div class="layout">
+
+    <aside class="inbox">
+      <div class="inbox-head">
+        <button class="mobile-nav-toggle" id="mobileNavToggle" aria-label="Menyu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+        </button>
+        <div class="search-field">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input type="text" id="searchInput" placeholder="Suhbatlarni qidirish…">
+        </div>
+      </div>
+      <div class="inbox-tabs" id="tabs">
+        <button class="tab active" data-filter="">Barchasi</button>
+        <button class="tab" data-filter="new">Yangi</button>
+        <button class="tab" data-filter="answered">Javob berildi</button>
+        <button class="tab" data-filter="closed">Yopilgan</button>
+      </div>
+      <div class="inbox-subtabs" id="chanTabs">
+        <button class="chip active" data-chan="">Barcha kanal</button>
+        <button class="chip" data-chan="comment">Komentlar</button>
+        <button class="chip" data-chan="dm">DM</button>
+        <button class="chip" data-chan="story">Hikoyalar</button>
+      </div>
+      <div class="inbox-list" id="list">
+        <div class="empty-hint">Yuklanmoqda…</div>
+      </div>
+    </aside>
+
+    <main class="thread" id="threadPane">
+      <div class="thread-empty" id="threadEmpty">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>
+        </svg>
+        <p>Chapdan suhbat tanlang</p>
+      </div>
+
+      <div class="thread-active" id="threadActive" hidden>
+        <div class="thread-head">
+          <div class="thread-head-info">
+            <span class="avatar" id="threadAvatar">?</span>
+            <div>
+              <div class="thread-name" id="threadName">—</div>
+              <div class="thread-meta" id="threadMeta">—</div>
+            </div>
+          </div>
+          <div class="thread-head-actions">
+            <span class="pill" id="threadStatus">—</span>
+            <button class="btn-ghost" id="closeBtn">Yopish</button>
+          </div>
+        </div>
+
+        <a class="post-strip" id="postStrip" href="#" target="_blank" rel="noopener" hidden>
+          <img id="postStripThumb" alt="">
+          <span id="postStripCaption"></span>
+          <span class="post-strip-link">Postni ko'rish
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="12" height="12"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+          </span>
+        </a>
+
+        <div class="thread-body" id="threadBody"></div>
+
+        <div class="toast" id="toast" hidden></div>
+
+        <div class="window-warning" id="windowWarning" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          24 soatlik javob oynasi yopiq — mijoz qayta yozmaguncha bu suhbatga xabar yuborib bo'lmaydi (Instagram siyosati).
+        </div>
+
+        <form class="composer" id="composer">
+          <textarea id="replyText" placeholder="Javobni yozing… (Enter — yuborish, Shift+Enter — yangi qator)" rows="1"></textarea>
+          <button type="submit" id="sendBtn" aria-label="Yuborish">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/>
+            </svg>
+          </button>
+        </form>
+      </div>
+    </main>
+
+  </div>
+
+  </div>
+</div>
+
+<script src="/static/theme.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

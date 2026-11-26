@@ -1,0 +1,895 @@
+import hashlib
+import hmac
+import json
+import os
+import sys
+import threading
+from datetime import datetime, timezone
+from functools import wraps
+
+# Windows konsoli ba'zan emoji/unicode belgilarni chop eta olmaydi (cp1251 kabi kodировка) —
+# bu webhook so'rovini 500 bilan yiqitib qo'yishi mumkin edi. Shuni oldini olamiz.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+import requests
+from dotenv import load_dotenv
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
+
+import db
+
+load_dotenv()
+
+APP_SECRET = os.environ["APP_SECRET"]
+ACCESS_TOKEN = os.environ["ACCESS_TOKEN"]
+VERIFY_TOKEN = os.environ["VERIFY_TOKEN"]
+IG_BUSINESS_ID = os.environ.get("IG_BUSINESS_ID", "")
+GRAPH_URL = "https://graph.facebook.com/v21.0"
+
+OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434") + "/api/generate"
+OLLAMA_MODEL = "qwen2.5:3b"
+# Server kuchsiz (2 CPU yadro) bo'lgani uchun bir nechta so'rov bir vaqtda Ollama'ga
+# tushsa, bir-birini "sekinlashtirib" (yoki model qayta yuklanishini uzib) qolish xavfi
+# bor edi. Shu lock orqali Ollama'ga so'rovlar har doim navbat bilan, bittadan boradi.
+OLLAMA_LOCK = threading.Lock()
+
+app = Flask(__name__)
+app.secret_key = os.environ["SECRET_KEY"]
+db.init_db()
+
+# .env'dagi hisob ma'lumotlari "standart" IG akkaunt sifatida bazaga urug'lanadi.
+# Qo'shimcha akkauntlar keyin bazaga to'g'ridan-to'g'ri (yoki /accounts orqali) qo'shiladi —
+# shundan keyin bir nechta Instagram akkaunt bitta panelda parallel ishlay oladi.
+if IG_BUSINESS_ID:
+    db.seed_ig_account("Standart akkaunt", IG_BUSINESS_ID, ACCESS_TOKEN)
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if "user_id" not in session:
+            if request.path.startswith("/conversations") or request.path.startswith("/stats/data") \
+                    or request.path.startswith("/settings") or request.path.startswith("/sync") \
+                    or request.path.startswith("/users"):
+                return jsonify({"error": "Tizimga kirish talab qilinadi"}), 401
+            return redirect(url_for("login_page"))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def admin_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if session.get("role") != "admin":
+            if request.path.startswith("/stats/data") or request.path.startswith("/settings") \
+                    or request.path.startswith("/users"):
+                return jsonify({"error": "Faqat admin uchun"}), 403
+            return redirect(url_for("index"))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def verify_signature(raw_body: bytes, signature_header: str | None) -> bool:
+    if not signature_header or not signature_header.startswith("sha256="):
+        return False
+    expected = hmac.new(APP_SECRET.encode(), raw_body, hashlib.sha256).hexdigest()
+    received = signature_header.split("sha256=", 1)[1]
+    return hmac.compare_digest(expected, received)
+
+
+@app.get("/webhook")
+def webhook_verify():
+    mode = request.args.get("hub.mode")
+    token = request.args.get("hub.verify_token")
+    challenge = request.args.get("hub.challenge")
+    if mode == "subscribe" and token == VERIFY_TOKEN:
+        return challenge, 200
+    return "Verification failed", 403
+
+
+@app.post("/webhook")
+def webhook_receive():
+    if not verify_signature(request.get_data(), request.headers.get("X-Hub-Signature-256")):
+        return jsonify({"error": "invalid signature"}), 403
+
+    payload = request.get_json(silent=True) or {}
+    for entry in payload.get("entry", []):
+        # entry["id"] — xabarni QABUL QILGAN Instagram biznes akkaunt ID'si. Shu orqali
+        # bir nechta akkaunt bitta webhookka ulangan bo'lsa ham, to'g'ri akkauntga
+        # (va uning access_token'iga) yo'naltiramiz.
+        account = db.get_ig_account_by_business_id(entry.get("id", ""))
+        if not account:
+            print(f"[WEBHOOK] tanilmagan akkaunt uchun hodisa, e'tiborsiz qoldirildi: {entry.get('id')}")
+            continue
+        for change in entry.get("changes", []):
+            if change.get("field") == "comments":
+                handle_comment(change.get("value", {}), account)
+        for messaging_event in entry.get("messaging", []):
+            handle_dm(messaging_event, account)
+
+    return jsonify({"status": "ok"}), 200
+
+
+def handle_comment(value: dict, account):
+    comment_id = value.get("id")
+    text = value.get("text", "")
+    sender_id = (value.get("from") or {}).get("id", "unknown")
+    if not text or sender_id == account["ig_business_id"]:
+        return  # bizning javobimiz (reply) ham webhookga komment sifatida qaytib keladi — e'tiborsiz qoldiramiz
+    post_ref = (value.get("media") or {}).get("id")
+    if post_ref:
+        ensure_post_cached(post_ref, account["access_token"])
+    store_incoming("comment", sender_id, text, comment_id, account, post_ref)
+
+
+def handle_dm(event: dict, account):
+    message = event.get("message") or {}
+    text = message.get("text")
+    sender_id = (event.get("sender") or {}).get("id")
+    message_id = message.get("mid")
+    if not text or not sender_id:
+        return
+    if message.get("is_echo") or sender_id == account["ig_business_id"]:
+        return  # bizning yuborgan xabarimizning aks-sadosi (echo) — mijoz xabari emas
+
+    # Story'ga javob/reaksiya bo'lsa, alohida kanal sifatida saqlanadi (har bir story -> alohida thread).
+    story = (message.get("reply_to") or {}).get("story")
+    if story:
+        store_incoming("story", sender_id, text, message_id, account, story.get("id"))
+    else:
+        store_incoming("dm", sender_id, text, message_id, account)
+
+
+def store_incoming(channel: str, customer_ig_id: str, text: str, raw_id: str | None, account, post_ref: str | None = None):
+    if db.message_exists(raw_id):
+        # Meta webhook'i ba'zan bir xil hodisani qayta yuboradi (masalan javob
+        # kechikkanda retry qiladi). Shuni oldini olmasak, bir xil xabarga AI
+        # ikki marta ishlab, ikkita bir xil javob yuboradi.
+        print(f"[IN] {account['label']} | {channel} | takroriy hodisa, e'tiborsiz qoldirildi: {raw_id}")
+        return
+    conversation = db.find_open_conversation(channel, customer_ig_id, account["id"], post_ref)
+    conversation_id = conversation["id"] if conversation else db.create_conversation(channel, customer_ig_id, account["id"], post_ref)
+    db.add_message(conversation_id, "customer", text, raw_id)
+    ensure_customer_cached(customer_ig_id, account["access_token"])
+    print(f"[IN] {account['label']} | {channel} | conv={conversation_id} | {customer_ig_id}: {text}")
+    threading.Thread(target=try_ai_auto_reply, args=(conversation_id, text), daemon=True).start()
+
+
+class GraphAPIError(Exception):
+    pass
+
+
+def _raise_graph_error(resp: requests.Response):
+    try:
+        message = resp.json().get("error", {}).get("message", resp.text)
+    except ValueError:
+        message = resp.text
+    print(f"[GRAPH ERROR] {resp.status_code} {message}")
+    raise GraphAPIError(message)
+
+
+def send_dm_reply(recipient_ig_id: str, text: str, account):
+    resp = requests.post(
+        f"{GRAPH_URL}/{account['ig_business_id']}/messages",
+        params={"access_token": account["access_token"]},
+        json={"recipient": {"id": recipient_ig_id}, "message": {"text": text}},
+        timeout=10,
+    )
+    if not resp.ok:
+        _raise_graph_error(resp)
+    return resp.json()
+
+
+def reply_to_comment(comment_id: str, text: str, account):
+    resp = requests.post(
+        f"{GRAPH_URL}/{comment_id}/replies",
+        params={"access_token": account["access_token"]},
+        json={"message": text},
+        timeout=10,
+    )
+    if not resp.ok:
+        _raise_graph_error(resp)
+    return resp.json()
+
+
+def normalize_ts(iso: str | None) -> str | None:
+    """Instagram'ning '...+0000' formatini bazadagi 'YYYY-MM-DD HH:MM:SS' (UTC) formatiga keltiradi."""
+    if not iso:
+        return None
+    try:
+        dt = datetime.fromisoformat(iso)
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def graph_get(path: str, access_token: str, **params):
+    params["access_token"] = access_token
+    resp = requests.get(f"{GRAPH_URL}/{path}", params=params, timeout=15)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def ensure_customer_cached(ig_id: str, access_token: str):
+    if not ig_id or db.get_customer(ig_id):
+        return
+    try:
+        data = graph_get(ig_id, access_token, fields="name,username,profile_pic")
+    except requests.HTTPError as e:
+        print(f"[PROFILE] {ig_id} olinmadi: {e}")
+        return
+    db.upsert_customer(ig_id, data.get("username"), data.get("name"), data.get("profile_pic"))
+
+
+def score_reply_with_ai(customer_text: str, operator_text: str):
+    prompt = (
+        "Sen mijozlarga xizmat ko'rsatish sifatini nazorat qiluvchi yordamchisan. "
+        "Mijozning xabari va operatorning javobi berilgan. Javobni quyidagi mezonlar bo'yicha baholab, "
+        "FAQAT JSON qaytar (boshqa hech qanday matn yozma):\n"
+        '{"tone": <1-5, muloyimlik>, "completeness": <1-5, savolga to\'liq javob berilganmi>, '
+        '"violation": <true/false, qo\'pol yoki noto\'g\'ri ma\'lumot bormi>, "reasoning": "<bir jumlali izoh, o\'zbek tilida>"}\n\n'
+        f"Mijoz xabari: {customer_text}\n"
+        f"Operator javobi: {operator_text}"
+    )
+    resp = requests.post(
+        OLLAMA_URL,
+        json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "format": "json"},
+        timeout=60,
+    )
+    resp.raise_for_status()
+    result = json.loads(resp.json()["response"])
+    tone = max(1, min(5, int(result.get("tone", 3))))
+    completeness = max(1, min(5, int(result.get("completeness", 3))))
+    violation = bool(result.get("violation", False))
+    reasoning = str(result.get("reasoning", ""))[:300]
+    overall = round(((tone + completeness) / 10) * 100)
+    return tone, completeness, overall, violation, reasoning
+
+
+def run_ai_scoring(message_id: int, conversation_id: int, operator_text: str):
+    try:
+        last_customer = db.get_last_message_before(conversation_id, message_id, "customer")
+        customer_text = last_customer["text"] if last_customer else ""
+        tone, completeness, overall, violation, reasoning = score_reply_with_ai(customer_text, operator_text)
+        db.save_ai_score(message_id, tone, completeness, overall, violation, reasoning)
+    except Exception as e:
+        print(f"[AI] {message_id} uchun baholash muvaffaqiyatsiz: {e}")
+
+
+AI_BOT_NAME = "AI yordamchisi"
+
+GREETING_REPLY = "Assalomu alaykum! Shox International Hospital klinikasi. 😊 Sizga qanday yordam bera olamiz?"
+
+# Bilim bazasida aniq javob topilmaganda ishlatiladigan javob — har doim bir xil,
+# qotib qolgan matn. Avval buni AI'ga erkin yozdirib ko'rgan edik (operatorga
+# o'xshab tabiiy ohangda), lekin bu kichik model (3B) real foydalanishda ba'zida
+# grammatik xato yoki yarim qolgan gaplar yozib qo'ydi — ishonchlilik muhimroq.
+FALLBACK_REPLY_STATIC = (
+    "Kechirasiz, bu savolingizga aniq javob bera olmadim. 🙏 Operatorlarimiz tez orada siz bilan "
+    "bog'lanadi. Tezroq ma'lumot olish uchun call-markazimizga murojaat qilishingiz mumkin: "
+    "1183, 1051, 1831."
+)
+
+GREETINGS = {
+    "salom", "assalomu alaykum", "assalom alaykum", "salom!", "salomlar",
+    "hi", "hello", "hey", "привет", "здравствуйте",
+}
+
+
+def is_reaction_only(text: str) -> bool:
+    """Mijoz xabari faqat emoji/stiker/belgilardan iborat bo'lsa True (masalan
+    '👏👏👏' yoki '❤️'). Bunday xabar savol emas — AI'ga "savolga javob
+    berolmadim, qo'ng'iroq qiling" deb yozdirish o'rinsiz bo'lardi, shuning
+    uchun bunday xabarlarga AI umuman aralashmaydi, operatorga qoldiriladi."""
+    stripped = text.strip()
+    return bool(stripped) and not any(ch.isalpha() for ch in stripped)
+
+
+def is_greeting_only(text: str) -> bool:
+    """Mijoz xabari faqat salomlashishdan iborat bo'lsa True. Bunday xabarlar
+    tuzilgan jadvallardagi (faktlar/xizmatlar/shifokorlar) hech biriga mos
+    kelmaydi, shuning uchun alohida, qotib qolgan (hardcoded) javob beramiz."""
+    normalized = text.strip().lower().strip("!.,? ")
+    return normalized in GREETINGS
+
+
+def _ollama_generate(prompt: str, temperature: float = 0, num_predict: int | None = None) -> str:
+    options = {"temperature": temperature}
+    if num_predict:
+        options["num_predict"] = num_predict
+    with OLLAMA_LOCK:
+        resp = requests.post(
+            OLLAMA_URL,
+            json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "options": options},
+            timeout=60,
+        )
+    resp.raise_for_status()
+    return resp.json()["response"]
+
+
+def try_ai_auto_reply(conversation_id: int, customer_text: str):
+    conn = db.get_conn()
+    conversation = conn.execute("SELECT * FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+    last_comment = conn.execute(
+        "SELECT * FROM messages WHERE conversation_id=? AND sender_type='customer' ORDER BY id DESC LIMIT 1",
+        (conversation_id,),
+    ).fetchone()
+    conn.close()
+    if not conversation:
+        return
+    account = db.get_ig_account(conversation["ig_account_id"])
+    if not account:
+        print(f"[AI-AUTO] conv={conversation_id}: akkaunt topilmadi, o'tkazib yuborildi")
+        return
+    if not account["ai_enabled"]:
+        # AI yoqish/o'chirish HAR BIR akkaunt uchun alohida — bitta akkauntda
+        # yoqilgan bo'lishi boshqasiga ta'sir qilmaydi.
+        return
+
+    fact_match = db.match_kb_fact(customer_text, account["id"])
+    service_match = db.match_kb_service(customer_text, account["id"])
+    doctor_match = db.match_kb_doctor(customer_text, account["id"])
+
+    is_fallback = False
+    if is_reaction_only(customer_text):
+        # Mijoz faqat emoji/stiker yuborgan (masalan "👏👏👏") — bu savol emas.
+        # AI rasmiy/professional javob berishi kerak, stikerga stiker bilan
+        # "o'ynashmaydi" — bunday xabarlarga umuman aralashmaydi, operatorga
+        # qoldiradi (barcha kanallarda: komment, DM, story).
+        return
+    if is_greeting_only(customer_text):
+        answer = GREETING_REPLY
+    elif fact_match:
+        # Tez-tez so'raladigan savollar (ish vaqti, manzil va h.k.) tuzilgan
+        # jadvalda (kb_facts) oldindan tayyor javobi bilan saqlangan.
+        answer = fact_match["answer"]
+    elif service_match:
+        desc = f" {service_match['description']}" if service_match["description"] else ""
+        answer = f"{service_match['name']} narxi — {service_match['price']}.{desc}"
+    elif doctor_match:
+        answer = f"{doctor_match['full_name']} — ish vaqti: {doctor_match['schedule']}."
+    else:
+        # Hech bir tuzilgan jadvalda (faktlar/xizmatlar/shifokorlar) mos
+        # narsa topilmasa, mijozni javobsiz qoldirmaymiz — qisqa raqamga
+        # yo'naltiruvchi qotib qolgan matn beramiz. Bu hech qachon Ollama
+        # chaqirmaydi, shuning uchun 100% ishonchli va tez yetib boradi.
+        is_fallback = True
+        answer = FALLBACK_REPLY_STATIC
+
+    try:
+        if conversation["channel"] in ("dm", "story"):
+            send_dm_reply(conversation["customer_ig_id"], answer, account)
+        else:
+            if not last_comment or not last_comment["raw_id"]:
+                return
+            reply_to_comment(last_comment["raw_id"], answer, account)
+    except GraphAPIError as e:
+        print(f"[AI-AUTO] {conversation_id} yuborishda xatolik: {e}")
+        return
+
+    message_id = db.add_message(conversation_id, "operator", answer, operator_name=AI_BOT_NAME)
+    if not is_fallback:
+        conn = db.get_conn()
+        conn.execute("UPDATE conversations SET status='answered' WHERE id=?", (conversation_id,))
+        conn.commit()
+        conn.close()
+    threading.Thread(
+        target=run_ai_scoring, args=(message_id, conversation_id, answer), daemon=True
+    ).start()
+    outcome = "qisqa raqamga yonaltirildi" if is_fallback else "avtomatik javob yuborildi"
+    print(f"[AI-AUTO] conv={conversation_id}: {outcome}")
+
+
+def ensure_post_cached(media_id: str, access_token: str):
+    if not media_id or db.get_post(media_id):
+        return
+    try:
+        data = graph_get(media_id, access_token, fields="caption,media_type,media_url,thumbnail_url,permalink")
+    except requests.HTTPError as e:
+        # Story'lar 24 soatdan keyin API orqali olinmaydi — bu kutilgan holat.
+        print(f"[POST] {media_id} olinmadi: {e}")
+        return
+    thumb = data.get("thumbnail_url") or data.get("media_url")
+    db.upsert_post(media_id, data.get("caption"), thumb, data.get("permalink"))
+
+
+def sync_comments(account, limit_posts: int = 25) -> int:
+    imported = 0
+    token = account["access_token"]
+    media = graph_get(
+        f"{account['ig_business_id']}/media",
+        token,
+        fields="id,timestamp",
+        limit=limit_posts,
+    ).get("data", [])
+
+    for post in media:
+        media_id = post["id"]
+        ensure_post_cached(media_id, token)
+        try:
+            comments = graph_get(
+                f"{media_id}/comments",
+                token,
+                fields="id,text,timestamp,from,replies{id,text,timestamp,from}",
+                limit=50,
+            ).get("data", [])
+        except requests.HTTPError:
+            continue
+
+        for c in comments:
+            sender_id = (c.get("from") or {}).get("id", "unknown")
+            if sender_id == account["ig_business_id"]:
+                continue  # bizning o'z kommentimiz/javobimiz — mijoz emas
+            ensure_customer_cached(sender_id, token)
+            if not db.message_exists(c["id"]):
+                conv = db.find_open_conversation("comment", sender_id, account["id"], media_id)
+                conv_id = conv["id"] if conv else db.create_conversation(
+                    "comment", sender_id, account["id"], media_id, created_at=normalize_ts(c.get("timestamp"))
+                )
+                db.add_message(conv_id, "customer", c.get("text", ""), c["id"], normalize_ts(c.get("timestamp")), touch_status=False)
+                imported += 1
+
+            for r in c.get("replies", {}).get("data", []):
+                if not db.message_exists(r["id"]):
+                    conv = db.find_open_conversation("comment", sender_id, account["id"], media_id)
+                    conv_id = conv["id"] if conv else db.create_conversation(
+                        "comment", sender_id, account["id"], media_id, created_at=normalize_ts(r.get("timestamp"))
+                    )
+                    sender_type = "operator" if (r.get("from") or {}).get("id") == account["ig_business_id"] else "customer"
+                    db.add_message(conv_id, sender_type, r.get("text", ""), r["id"], normalize_ts(r.get("timestamp")), touch_status=False)
+                    imported += 1
+                    if sender_type == "operator":
+                        db.set_status(conv_id, "answered")
+    return imported
+
+
+def sync_dms(account, limit_threads: int = 25) -> int:
+    imported = 0
+    token = account["access_token"]
+    threads = graph_get(
+        f"{account['ig_business_id']}/conversations",
+        token,
+        platform="instagram",
+        fields="participants,messages{id,from,to,message,created_time}",
+        limit=limit_threads,
+    ).get("data", [])
+
+    for thread in threads:
+        participants = (thread.get("participants") or {}).get("data", [])
+        customer = next((p for p in participants if p.get("id") != account["ig_business_id"]), None)
+        if not customer:
+            continue
+        customer_id = customer["id"]
+        ensure_customer_cached(customer_id, token)
+
+        messages = (thread.get("messages") or {}).get("data", [])
+        messages.sort(key=lambda m: m.get("created_time", ""))
+
+        for m in messages:
+            if db.message_exists(m["id"]):
+                continue
+            text = m.get("message")
+            if not text:
+                continue
+            conv = db.find_open_conversation("dm", customer_id, account["id"])
+            conv_id = conv["id"] if conv else db.create_conversation(
+                "dm", customer_id, account["id"], created_at=normalize_ts(m.get("created_time"))
+            )
+            sender_type = "operator" if (m.get("from") or {}).get("id") == account["ig_business_id"] else "customer"
+            db.add_message(conv_id, sender_type, text, m["id"], normalize_ts(m.get("created_time")), touch_status=False)
+            imported += 1
+            if sender_type == "operator":
+                db.set_status(conv_id, "answered")
+    return imported
+
+
+@app.post("/sync")
+@login_required
+@admin_required
+def api_sync():
+    account_id = request.args.get("account", type=int)
+    account = db.get_ig_account(account_id) if account_id else (db.list_ig_accounts() or [None])[0]
+    if not account:
+        return jsonify({"error": "IG akkaunt topilmadi"}), 400
+    try:
+        n_comments = sync_comments(account)
+        n_dms = sync_dms(account)
+    except requests.HTTPError as e:
+        return jsonify({"error": f"Instagram API xatolik qaytardi: {e}"}), 502
+    return jsonify({"imported_comments": n_comments, "imported_dms": n_dms}), 200
+
+
+@app.get("/")
+@login_required
+def index():
+    return render_template("index.html", role=session.get("role"), username=session.get("username"))
+
+
+@app.get("/accounts")
+@login_required
+def api_list_accounts():
+    rows = db.list_ig_accounts()
+    return jsonify([{"id": r["id"], "label": r["label"]} for r in rows])
+
+
+@app.get("/conversations")
+@login_required
+def api_list_conversations():
+    status = request.args.get("status")
+    account_id = request.args.get("account", type=int)
+    rows = db.list_conversations(status, account_id)
+    return jsonify([dict(r) for r in rows])
+
+
+@app.get("/conversations/<int:conversation_id>/messages")
+@login_required
+def api_list_messages(conversation_id: int):
+    rows = db.list_messages(conversation_id)
+    return jsonify([dict(r) for r in rows])
+
+
+@app.post("/conversations/<int:conversation_id>/reply")
+@login_required
+def api_reply(conversation_id: int):
+    body = request.get_json(force=True)
+    text = body.get("text", "").strip()
+    operator_name = session.get("username")
+    if not text:
+        return jsonify({"error": "text majburiy"}), 400
+
+    conn = db.get_conn()
+    conversation = conn.execute(
+        "SELECT * FROM conversations WHERE id=?", (conversation_id,)
+    ).fetchone()
+    conn.close()
+    if not conversation:
+        return jsonify({"error": "conversation topilmadi"}), 404
+    account = db.get_ig_account(conversation["ig_account_id"])
+    if not account:
+        return jsonify({"error": "Bu suhbatga tegishli IG akkaunt topilmadi"}), 400
+
+    conn = db.get_conn()
+    last = conn.execute(
+        "SELECT * FROM messages WHERE conversation_id=? AND sender_type='customer' "
+        "ORDER BY id DESC LIMIT 1",
+        (conversation_id,),
+    ).fetchone()
+    conn.close()
+
+    try:
+        if conversation["channel"] in ("dm", "story"):
+            send_dm_reply(conversation["customer_ig_id"], text, account)
+        else:
+            if not last or not last["raw_id"]:
+                return jsonify({"error": "Asl komment ID topilmadi"}), 400
+            reply_to_comment(last["raw_id"], text, account)
+    except GraphAPIError as e:
+        return jsonify({"error": str(e)}), 502
+
+    message_id = db.add_message(conversation_id, "operator", text, operator_name=operator_name)
+    conn = db.get_conn()
+    conn.execute("UPDATE conversations SET status='answered' WHERE id=?", (conversation_id,))
+    conn.commit()
+    conn.close()
+
+    threading.Thread(
+        target=run_ai_scoring, args=(message_id, conversation_id, text), daemon=True
+    ).start()
+
+    return jsonify({"status": "sent"}), 200
+
+
+@app.post("/conversations/<int:conversation_id>/close")
+@login_required
+def api_close(conversation_id: int):
+    db.set_status(conversation_id, "closed", closed_by=session.get("username"))
+    return jsonify({"status": "closed"}), 200
+
+
+@app.get("/stats")
+@login_required
+@admin_required
+def stats_page():
+    return render_template("stats.html", role=session.get("role"), username=session.get("username"))
+
+
+@app.get("/stats/data")
+@login_required
+@admin_required
+def api_stats():
+    account_id = request.args.get("account", type=int)
+    return jsonify({
+        "team": db.get_team_stats(account_id),
+        "operators": db.get_operator_stats(account_id),
+        "daily_volume": db.get_daily_volume(ig_account_id=account_id),
+    })
+
+
+@app.get("/stats/flagged")
+@login_required
+@admin_required
+def api_flagged():
+    account_id = request.args.get("account", type=int)
+    return jsonify([dict(r) for r in db.get_flagged_messages(ig_account_id=account_id)])
+
+
+@app.get("/settings/ai")
+@login_required
+@admin_required
+def api_get_ai_settings():
+    account_id = request.args.get("account", type=int)
+    account = db.get_ig_account(account_id) if account_id else None
+    return jsonify({
+        "enabled": bool(account["ai_enabled"]) if account else False,
+    })
+
+
+@app.post("/settings/ai")
+@login_required
+@admin_required
+def api_set_ai_settings():
+    body = request.get_json(force=True)
+    account_id = body.get("account")
+    if not account_id:
+        return jsonify({"error": "account majburiy"}), 400
+    db.set_ig_account_ai_enabled(account_id, bool(body.get("enabled")))
+    return jsonify({"status": "saved"})
+
+
+@app.get("/settings/kb-facts")
+@login_required
+@admin_required
+def api_list_kb_facts():
+    account_id = request.args.get("account", type=int)
+    if not account_id:
+        return jsonify([])
+    return jsonify([dict(r) for r in db.list_kb_facts(account_id)])
+
+
+@app.post("/settings/kb-facts")
+@login_required
+@admin_required
+def api_create_kb_fact():
+    body = request.get_json(force=True)
+    label = (body.get("label") or "").strip()
+    keywords = (body.get("keywords") or "").strip()
+    answer = (body.get("answer") or "").strip()
+    account_id = body.get("account")
+    if not label or not keywords or not answer or not account_id:
+        return jsonify({"error": "label, keywords, answer, account — barchasi majburiy"}), 400
+    fact_id = db.add_kb_fact(label, keywords, answer, account_id)
+    return jsonify({"id": fact_id}), 201
+
+
+@app.post("/settings/kb-facts/<int:fact_id>")
+@login_required
+@admin_required
+def api_update_kb_fact(fact_id: int):
+    body = request.get_json(force=True)
+    label = (body.get("label") or "").strip()
+    keywords = (body.get("keywords") or "").strip()
+    answer = (body.get("answer") or "").strip()
+    if not label or not keywords or not answer:
+        return jsonify({"error": "label, keywords, answer — barchasi majburiy"}), 400
+    db.update_kb_fact(fact_id, label, keywords, answer)
+    return jsonify({"status": "saved"})
+
+
+@app.post("/settings/kb-facts/<int:fact_id>/delete")
+@login_required
+@admin_required
+def api_delete_kb_fact(fact_id: int):
+    db.delete_kb_fact(fact_id)
+    return jsonify({"status": "deleted"})
+
+
+@app.get("/settings/kb-services")
+@login_required
+@admin_required
+def api_list_kb_services():
+    account_id = request.args.get("account", type=int)
+    if not account_id:
+        return jsonify([])
+    return jsonify([dict(r) for r in db.list_kb_services(account_id)])
+
+
+@app.post("/settings/kb-services")
+@login_required
+@admin_required
+def api_create_kb_service():
+    body = request.get_json(force=True)
+    name = (body.get("name") or "").strip()
+    price = (body.get("price") or "").strip()
+    description = (body.get("description") or "").strip()
+    account_id = body.get("account")
+    if not name or not price or not account_id:
+        return jsonify({"error": "name, price, account majburiy"}), 400
+    service_id = db.add_kb_service(name, price, description, account_id)
+    return jsonify({"id": service_id}), 201
+
+
+@app.post("/settings/kb-services/<int:service_id>")
+@login_required
+@admin_required
+def api_update_kb_service(service_id: int):
+    body = request.get_json(force=True)
+    name = (body.get("name") or "").strip()
+    price = (body.get("price") or "").strip()
+    description = (body.get("description") or "").strip()
+    if not name or not price:
+        return jsonify({"error": "name va price majburiy"}), 400
+    db.update_kb_service(service_id, name, price, description)
+    return jsonify({"status": "saved"})
+
+
+@app.post("/settings/kb-services/<int:service_id>/delete")
+@login_required
+@admin_required
+def api_delete_kb_service(service_id: int):
+    db.delete_kb_service(service_id)
+    return jsonify({"status": "deleted"})
+
+
+@app.get("/settings/kb-doctors")
+@login_required
+@admin_required
+def api_list_kb_doctors():
+    account_id = request.args.get("account", type=int)
+    if not account_id:
+        return jsonify([])
+    return jsonify([dict(r) for r in db.list_kb_doctors(account_id)])
+
+
+@app.post("/settings/kb-doctors")
+@login_required
+@admin_required
+def api_create_kb_doctor():
+    body = request.get_json(force=True)
+    full_name = (body.get("full_name") or "").strip()
+    schedule = (body.get("schedule") or "").strip()
+    account_id = body.get("account")
+    if not full_name or not schedule or not account_id:
+        return jsonify({"error": "full_name, schedule, account majburiy"}), 400
+    doctor_id = db.add_kb_doctor(full_name, schedule, account_id)
+    return jsonify({"id": doctor_id}), 201
+
+
+@app.post("/settings/kb-doctors/<int:doctor_id>")
+@login_required
+@admin_required
+def api_update_kb_doctor(doctor_id: int):
+    body = request.get_json(force=True)
+    full_name = (body.get("full_name") or "").strip()
+    schedule = (body.get("schedule") or "").strip()
+    if not full_name or not schedule:
+        return jsonify({"error": "full_name va schedule majburiy"}), 400
+    db.update_kb_doctor(doctor_id, full_name, schedule)
+    return jsonify({"status": "saved"})
+
+
+@app.post("/settings/kb-doctors/<int:doctor_id>/delete")
+@login_required
+@admin_required
+def api_delete_kb_doctor(doctor_id: int):
+    db.delete_kb_doctor(doctor_id)
+    return jsonify({"status": "deleted"})
+
+
+@app.get("/settings/sla")
+@login_required
+def api_get_sla():
+    return jsonify({"sla_minutes": db.get_sla_minutes()})
+
+
+@app.post("/settings/sla")
+@login_required
+@admin_required
+def api_set_sla():
+    body = request.get_json(force=True)
+    minutes = body.get("minutes")
+    try:
+        minutes = int(minutes)
+        if minutes < 1:
+            raise ValueError
+    except (TypeError, ValueError):
+        return jsonify({"error": "minutes musbat butun son bo'lishi kerak"}), 400
+    db.set_setting("sla_minutes", str(minutes))
+    return jsonify({"sla_minutes": minutes})
+
+
+@app.get("/login")
+def login_page():
+    if "user_id" in session:
+        return redirect(url_for("index"))
+    first_run = not db.any_users_exist()
+    return render_template("login.html", first_run=first_run, error=None)
+
+
+@app.post("/login")
+def login_submit():
+    username = (request.form.get("username") or "").strip()
+    password = request.form.get("password") or ""
+    first_run = not db.any_users_exist()
+
+    if first_run:
+        if not username or len(password) < 6:
+            return render_template(
+                "login.html", first_run=True,
+                error="Foydalanuvchi nomi kerak, parol kamida 6 belgidan iborat bo'lsin.",
+            )
+        user_id = db.create_user(username, generate_password_hash(password), "admin")
+        session["user_id"] = user_id
+        session["username"] = username
+        session["role"] = "admin"
+        return redirect(url_for("index"))
+
+    user = db.get_user_by_username(username)
+    if not user or not check_password_hash(user["password_hash"], password):
+        return render_template("login.html", first_run=False, error="Login yoki parol noto'g'ri.")
+
+    session["user_id"] = user["id"]
+    session["username"] = user["username"]
+    session["role"] = user["role"]
+    return redirect(url_for("index"))
+
+
+@app.get("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login_page"))
+
+
+@app.get("/users")
+@login_required
+@admin_required
+def users_page():
+    return render_template("users.html", role=session.get("role"), username=session.get("username"))
+
+
+@app.get("/users/data")
+@login_required
+@admin_required
+def api_list_users():
+    rows = db.list_users()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.post("/users/data")
+@login_required
+@admin_required
+def api_create_user():
+    body = request.get_json(force=True)
+    username = (body.get("username") or "").strip()
+    password = body.get("password") or ""
+    role = body.get("role") if body.get("role") in ("admin", "operator") else "operator"
+    if not username or len(password) < 6:
+        return jsonify({"error": "Foydalanuvchi nomi kerak, parol kamida 6 belgi bo'lsin"}), 400
+    if db.get_user_by_username(username):
+        return jsonify({"error": "Bu foydalanuvchi nomi band"}), 400
+    user_id = db.create_user(username, generate_password_hash(password), role)
+    return jsonify({"id": user_id, "username": username, "role": role}), 201
+
+
+@app.post("/users/<int:user_id>/delete")
+@login_required
+@admin_required
+def api_delete_user(user_id: int):
+    if user_id == session.get("user_id"):
+        return jsonify({"error": "O'zingizni o'chira olmaysiz"}), 400
+    db.delete_user(user_id)
+    return jsonify({"status": "deleted"})
+
+
+if __name__ == "__main__":
+    # Production serverda debug=True YOQILMASLIGI SHART — Werkzeug debugger
+    # oshkor bo'lib qolsa, saytga kiruvchi har kim serverda ixtiyoriy kod
+    # ishga tushira oladi. Lokal development uchun FLASK_DEBUG=1 qo'ying.
+    debug = os.environ.get("FLASK_DEBUG", "1") == "1"
+    # host=0.0.0.0 shart — Docker konteyner ichida shunday bo'lmasa port-mapping
+    # tashqariga chiqmaydi. Haqiqiy tashqi xavfsizlik host darajasida (docker -p
+    # 127.0.0.1:PORT:5000) va nginx orqali ta'minlanadi.
+    app.run(host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", 5000)), debug=debug)

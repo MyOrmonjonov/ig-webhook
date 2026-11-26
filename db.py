@@ -1,0 +1,820 @@
+import difflib
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+DB_PATH = Path(__file__).parent / "inbox.db"
+
+
+def now_str() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS conversations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel TEXT NOT NULL,              -- 'comment' | 'dm' | 'story'
+    customer_ig_id TEXT NOT NULL,
+    post_ref TEXT,                      -- comment/story uchun: tegishli post yoki story ID (DM uchun NULL)
+    status TEXT NOT NULL DEFAULT 'new', -- new | answered | closed
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    first_response_at TEXT,             -- birinchi operator javobi vaqti (FRT hisobi uchun)
+    closed_at TEXT,                     -- yopilgan vaqti (TTR hisobi uchun)
+    closed_by TEXT                      -- kim yopgani (operator nomi)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id),
+    sender_type TEXT NOT NULL,          -- 'customer' | 'operator'
+    text TEXT NOT NULL,
+    raw_id TEXT,                        -- IG comment_id yoki message_id
+    sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+    operator_name TEXT                  -- sender_type='operator' bo'lsa, kim yozgani
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+    ig_id TEXT PRIMARY KEY,
+    username TEXT,
+    name TEXT,
+    profile_pic TEXT,
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS posts (
+    media_id TEXT PRIMARY KEY,
+    caption TEXT,
+    thumbnail_url TEXT,
+    permalink TEXT,
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'operator', -- 'admin' | 'operator'
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS kb_facts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    label TEXT NOT NULL,             -- masalan "Ish vaqti" — admin panelda ko'rinadigan nom
+    keywords TEXT NOT NULL,          -- vergul bilan ajratilgan kalit so'zlar, masalan "ish vaqti,qachon ochiq,soat necha"
+    answer TEXT NOT NULL,            -- mijozga to'g'ridan-to'g'ri yuboriladigan tayyor javob
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS kb_services (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,              -- masalan "Kardiolog konsultatsiyasi"
+    price TEXT NOT NULL,             -- masalan "300 000 so'm"
+    description TEXT,                -- nima kiradi ichiga / qo'shimcha izoh
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS kb_doctors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    full_name TEXT NOT NULL,         -- ism-familiya
+    schedule TEXT NOT NULL,          -- ish vaqti
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS ig_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    label TEXT NOT NULL,              -- panelda ko'rsatiladigan nom, masalan "Shox Hospital"
+    ig_business_id TEXT NOT NULL UNIQUE,
+    access_token TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS ai_scores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id),
+    tone_score INTEGER,         -- 1-5
+    completeness_score INTEGER, -- 1-5
+    overall_score INTEGER,      -- 0-100
+    flagged INTEGER NOT NULL DEFAULT 0,
+    reasoning TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
+DEFAULT_SLA_MINUTES = 15
+
+
+def get_setting(key: str, default: str | None = None) -> str | None:
+    conn = get_conn()
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    conn.close()
+    return row["value"] if row else default
+
+
+def set_setting(key: str, value: str):
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, value),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_sla_minutes() -> int:
+    return int(get_setting("sla_minutes", str(DEFAULT_SLA_MINUTES)))
+
+
+def get_conn():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+MIGRATIONS = [
+    "ALTER TABLE conversations ADD COLUMN first_response_at TEXT",
+    "ALTER TABLE conversations ADD COLUMN closed_at TEXT",
+    "ALTER TABLE conversations ADD COLUMN closed_by TEXT",
+    "ALTER TABLE messages ADD COLUMN operator_name TEXT",
+    "ALTER TABLE conversations ADD COLUMN ig_account_id INTEGER",
+    "ALTER TABLE ig_accounts ADD COLUMN ai_enabled INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE kb_facts ADD COLUMN ig_account_id INTEGER",
+    "ALTER TABLE kb_services ADD COLUMN ig_account_id INTEGER",
+    "ALTER TABLE kb_doctors ADD COLUMN ig_account_id INTEGER",
+]
+
+
+def init_db():
+    conn = get_conn()
+    conn.executescript(SCHEMA)
+    for stmt in MIGRATIONS:
+        try:
+            conn.execute(stmt)
+        except sqlite3.OperationalError:
+            pass  # ustun allaqachon bor — eski bazalarda ham ishlashi uchun
+    # Eski (migratsiyadan oldingi) yozuvlar uchun first_response_at'ni orqaga to'ldirish.
+    conn.execute(
+        "UPDATE conversations SET first_response_at = ("
+        "  SELECT MIN(sent_at) FROM messages WHERE conversation_id = conversations.id AND sender_type='operator'"
+        ") WHERE first_response_at IS NULL AND EXISTS ("
+        "  SELECT 1 FROM messages WHERE conversation_id = conversations.id AND sender_type='operator'"
+        ")"
+    )
+    conn.commit()
+    conn.close()
+
+
+def list_kb_facts(ig_account_id: int):
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM kb_facts WHERE ig_account_id=? ORDER BY id", (ig_account_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+def add_kb_fact(label: str, keywords: str, answer: str, ig_account_id: int) -> int:
+    conn = get_conn()
+    cur = conn.execute(
+        "INSERT INTO kb_facts (label, keywords, answer, ig_account_id) VALUES (?, ?, ?, ?)",
+        (label, keywords, answer, ig_account_id),
+    )
+    conn.commit()
+    fact_id = cur.lastrowid
+    conn.close()
+    return fact_id
+
+
+def update_kb_fact(fact_id: int, label: str, keywords: str, answer: str):
+    conn = get_conn()
+    conn.execute(
+        "UPDATE kb_facts SET label=?, keywords=?, answer=? WHERE id=?", (label, keywords, answer, fact_id)
+    )
+    conn.commit()
+    conn.close()
+
+
+def delete_kb_fact(fact_id: int):
+    conn = get_conn()
+    conn.execute("DELETE FROM kb_facts WHERE id=?", (fact_id,))
+    conn.commit()
+    conn.close()
+
+
+def match_kb_fact(text: str, ig_account_id: int):
+    """Mijoz xabari qaysidir faktning kalit so'zlaridan birini o'z ichiga olsa,
+    o'sha faktni qaytaradi (LLM chaqirmasdan, zudlik bilan javob berish uchun).
+    Faqat SHU akkauntga tegishli faktlar orasidan qidiradi."""
+    normalized = text.lower()
+    conn = get_conn()
+    facts = conn.execute("SELECT * FROM kb_facts WHERE ig_account_id=? ORDER BY id", (ig_account_id,)).fetchall()
+    conn.close()
+    for fact in facts:
+        keywords = [k.strip().lower() for k in fact["keywords"].split(",") if k.strip()]
+        if any(kw in normalized for kw in keywords):
+            return fact
+    return None
+
+
+def list_kb_services(ig_account_id: int):
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM kb_services WHERE ig_account_id=? ORDER BY id", (ig_account_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+def add_kb_service(name: str, price: str, description: str, ig_account_id: int) -> int:
+    conn = get_conn()
+    cur = conn.execute(
+        "INSERT INTO kb_services (name, price, description, ig_account_id) VALUES (?, ?, ?, ?)",
+        (name, price, description, ig_account_id),
+    )
+    conn.commit()
+    service_id = cur.lastrowid
+    conn.close()
+    return service_id
+
+
+def update_kb_service(service_id: int, name: str, price: str, description: str):
+    conn = get_conn()
+    conn.execute(
+        "UPDATE kb_services SET name=?, price=?, description=? WHERE id=?", (name, price, description, service_id)
+    )
+    conn.commit()
+    conn.close()
+
+
+def delete_kb_service(service_id: int):
+    conn = get_conn()
+    conn.execute("DELETE FROM kb_services WHERE id=?", (service_id,))
+    conn.commit()
+    conn.close()
+
+
+def _words(text: str) -> set:
+    # Oddiy so'z-ajratish, tinish belgilarini kesib tashlab. Butun-so'z
+    # tekshiruvi uchun ishlatiladi — masalan "terapiya" so'zi "lazeroterapiya"
+    # degan BOSHQA so'zning ichiga tasodifan "mos kelib qolmasligi" uchun
+    # (oddiy substring tekshiruvi buni xato moslashtirib yuborardi).
+    return {w.strip(".,!?\"'()") for w in text.lower().split()}
+
+
+def _words_match(name_words, text_words) -> bool:
+    """Aniq so'z mos kelsa — True. Mos kelmasa, kichik yozuv xatolarini ham
+    (masalan "Kariolog" o'rniga "Kardiolog") kechiradigan yumshoq (fuzzy)
+    taqqoslash qo'llaniladi — bu hali ham FAQAT bizning o'z nomlarimiz bilan
+    taqqoslanadi, shuning uchun yangi fakt o'ylab topish xavfi yo'q."""
+    if any(w in text_words for w in name_words):
+        return True
+    for nw in name_words:
+        if difflib.get_close_matches(nw, text_words, n=1, cutoff=0.8):
+            return True
+    return False
+
+
+def match_kb_service(text: str, ig_account_id: int):
+    text_words = _words(text)
+    conn = get_conn()
+    services = conn.execute(
+        "SELECT * FROM kb_services WHERE ig_account_id=? ORDER BY id", (ig_account_id,)
+    ).fetchall()
+    conn.close()
+    for service in services:
+        name_words = [w for w in service["name"].lower().split() if len(w) >= 4]
+        if name_words and _words_match(name_words, text_words):
+            return service
+    return None
+
+
+def list_kb_doctors(ig_account_id: int):
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM kb_doctors WHERE ig_account_id=? ORDER BY id", (ig_account_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+def add_kb_doctor(full_name: str, schedule: str, ig_account_id: int) -> int:
+    conn = get_conn()
+    cur = conn.execute(
+        "INSERT INTO kb_doctors (full_name, schedule, ig_account_id) VALUES (?, ?, ?)",
+        (full_name, schedule, ig_account_id),
+    )
+    conn.commit()
+    doctor_id = cur.lastrowid
+    conn.close()
+    return doctor_id
+
+
+def update_kb_doctor(doctor_id: int, full_name: str, schedule: str):
+    conn = get_conn()
+    conn.execute("UPDATE kb_doctors SET full_name=?, schedule=? WHERE id=?", (full_name, schedule, doctor_id))
+    conn.commit()
+    conn.close()
+
+
+def delete_kb_doctor(doctor_id: int):
+    conn = get_conn()
+    conn.execute("DELETE FROM kb_doctors WHERE id=?", (doctor_id,))
+    conn.commit()
+    conn.close()
+
+
+def match_kb_doctor(text: str, ig_account_id: int):
+    text_words = _words(text)
+    conn = get_conn()
+    doctors = conn.execute(
+        "SELECT * FROM kb_doctors WHERE ig_account_id=? ORDER BY id", (ig_account_id,)
+    ).fetchall()
+    conn.close()
+    for doctor in doctors:
+        name_words = [w for w in doctor["full_name"].lower().split() if len(w) >= 3]
+        if name_words and _words_match(name_words, text_words):
+            return doctor
+    return None
+
+
+def list_ig_accounts():
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM ig_accounts ORDER BY id").fetchall()
+    conn.close()
+    return rows
+
+
+def get_ig_account(account_id: int):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM ig_accounts WHERE id=?", (account_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def set_ig_account_ai_enabled(account_id: int, enabled: bool):
+    conn = get_conn()
+    conn.execute("UPDATE ig_accounts SET ai_enabled=? WHERE id=?", (1 if enabled else 0, account_id))
+    conn.commit()
+    conn.close()
+
+
+def get_ig_account_by_business_id(ig_business_id: str):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM ig_accounts WHERE ig_business_id=?", (ig_business_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def upsert_ig_account(label: str, ig_business_id: str, access_token: str) -> int:
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO ig_accounts (label, ig_business_id, access_token) VALUES (?, ?, ?) "
+        "ON CONFLICT(ig_business_id) DO UPDATE SET label=excluded.label, access_token=excluded.access_token",
+        (label, ig_business_id, access_token),
+    )
+    conn.commit()
+    row = conn.execute("SELECT id FROM ig_accounts WHERE ig_business_id=?", (ig_business_id,)).fetchone()
+    conn.close()
+    return row["id"]
+
+
+def seed_ig_account(label: str, ig_business_id: str, access_token: str) -> int:
+    """upsert_ig_account'dan farqi: agar akkaunt allaqachon bazada bo'lsa, faqat
+    tokenini yangilaydi (muddati o'tgani uchun kerak bo'lishi mumkin) — lekin admin
+    keyinchalik o'zgartirgan 'label'ni har safar ilova qayta ishga tushganda
+    standart nomga qaytarib qo'ymaydi."""
+    conn = get_conn()
+    existing = conn.execute("SELECT id FROM ig_accounts WHERE ig_business_id=?", (ig_business_id,)).fetchone()
+    if existing:
+        conn.execute("UPDATE ig_accounts SET access_token=? WHERE id=?", (access_token, existing["id"]))
+        conn.commit()
+        account_id = existing["id"]
+    else:
+        cur = conn.execute(
+            "INSERT INTO ig_accounts (label, ig_business_id, access_token) VALUES (?, ?, ?)",
+            (label, ig_business_id, access_token),
+        )
+        conn.commit()
+        account_id = cur.lastrowid
+    conn.close()
+    return account_id
+
+
+def find_open_conversation(channel: str, customer_ig_id: str, ig_account_id: int, post_ref: str | None = None):
+    conn = get_conn()
+    if channel in ("comment", "story"):
+        # Har bir post/story bo'yicha alohida suhbat — xuddi shu mijoz boshqasiga yozsa, yangi thread ochiladi.
+        row = conn.execute(
+            "SELECT * FROM conversations WHERE channel=? AND customer_ig_id=? AND post_ref IS ? "
+            "AND ig_account_id=? AND status!='closed' ORDER BY id DESC LIMIT 1",
+            (channel, customer_ig_id, post_ref, ig_account_id),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT * FROM conversations WHERE channel=? AND customer_ig_id=? AND ig_account_id=? "
+            "AND status!='closed' ORDER BY id DESC LIMIT 1",
+            (channel, customer_ig_id, ig_account_id),
+        ).fetchone()
+    conn.close()
+    return row
+
+
+def create_conversation(
+    channel: str, customer_ig_id: str, ig_account_id: int, post_ref: str | None = None, created_at: str | None = None
+) -> int:
+    conn = get_conn()
+    if created_at:
+        # Tarixni sinxronlash orqali import qilinganda ishlatiladi — suhbat
+        # "yaratilgan vaqti" sinxronlash tugmasini bosgan payt emas, balki
+        # ichidagi birinchi xabarning HAQIQIY (Instagram'dagi) vaqti bo'lishi
+        # kerak. Aks holda FRT/TTR hisobi manfiy chiqib qoladi.
+        cur = conn.execute(
+            "INSERT INTO conversations (channel, customer_ig_id, post_ref, ig_account_id, created_at) VALUES (?, ?, ?, ?, ?)",
+            (channel, customer_ig_id, post_ref, ig_account_id, created_at),
+        )
+    else:
+        cur = conn.execute(
+            "INSERT INTO conversations (channel, customer_ig_id, post_ref, ig_account_id) VALUES (?, ?, ?, ?)",
+            (channel, customer_ig_id, post_ref, ig_account_id),
+        )
+    conn.commit()
+    conversation_id = cur.lastrowid
+    conn.close()
+    return conversation_id
+
+
+def add_message(
+    conversation_id: int,
+    sender_type: str,
+    text: str,
+    raw_id: str | None = None,
+    sent_at: str | None = None,
+    touch_status: bool = True,
+    operator_name: str | None = None,
+):
+    conn = get_conn()
+    effective_sent_at = sent_at or now_str()
+    cur = conn.execute(
+        "INSERT INTO messages (conversation_id, sender_type, text, raw_id, sent_at, operator_name) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (conversation_id, sender_type, text, raw_id, effective_sent_at, operator_name),
+    )
+    message_id = cur.lastrowid
+    if touch_status and sender_type == "customer":
+        conn.execute("UPDATE conversations SET status='new' WHERE id=?", (conversation_id,))
+    if sender_type == "operator":
+        conn.execute(
+            "UPDATE conversations SET first_response_at=COALESCE(first_response_at, ?) WHERE id=?",
+            (effective_sent_at, conversation_id),
+        )
+    conn.commit()
+    conn.close()
+    return message_id
+
+
+LIST_QUERY = """
+    SELECT c.*,
+           (SELECT text FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_text,
+           (SELECT sender_type FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_sender,
+           (SELECT sent_at FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_at,
+           cu.username AS cu_username,
+           cu.name AS cu_name,
+           cu.profile_pic AS cu_profile_pic,
+           p.thumbnail_url AS post_thumbnail,
+           p.permalink AS post_permalink,
+           p.caption AS post_caption,
+           ia.label AS account_label
+    FROM conversations c
+    LEFT JOIN customers cu ON cu.ig_id = c.customer_ig_id
+    LEFT JOIN posts p ON p.media_id = c.post_ref
+    LEFT JOIN ig_accounts ia ON ia.id = c.ig_account_id
+"""
+
+
+def list_conversations(status: str | None = None, ig_account_id: int | None = None):
+    conn = get_conn()
+    clauses = []
+    params = []
+    if status:
+        clauses.append("c.status=?")
+        params.append(status)
+    if ig_account_id:
+        clauses.append("c.ig_account_id=?")
+        params.append(ig_account_id)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    rows = conn.execute(LIST_QUERY + where + " ORDER BY last_at DESC", params).fetchall()
+    conn.close()
+    return rows
+
+
+def set_status(conversation_id: int, status: str, closed_by: str | None = None):
+    conn = get_conn()
+    if status == "closed":
+        conn.execute(
+            "UPDATE conversations SET status=?, closed_at=COALESCE(closed_at, ?), "
+            "closed_by=COALESCE(closed_by, ?) WHERE id=?",
+            (status, now_str(), closed_by, conversation_id),
+        )
+    else:
+        conn.execute("UPDATE conversations SET status=? WHERE id=?", (status, conversation_id))
+    conn.commit()
+    conn.close()
+
+
+def get_customer(ig_id: str):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM customers WHERE ig_id=?", (ig_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def upsert_customer(ig_id: str, username: str | None, name: str | None, profile_pic: str | None):
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO customers (ig_id, username, name, profile_pic) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(ig_id) DO UPDATE SET username=excluded.username, name=excluded.name, "
+        "profile_pic=excluded.profile_pic, fetched_at=datetime('now')",
+        (ig_id, username, name, profile_pic),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_post(media_id: str):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM posts WHERE media_id=?", (media_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def upsert_post(media_id: str, caption: str | None, thumbnail_url: str | None, permalink: str | None):
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO posts (media_id, caption, thumbnail_url, permalink) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(media_id) DO UPDATE SET caption=excluded.caption, thumbnail_url=excluded.thumbnail_url, "
+        "permalink=excluded.permalink, fetched_at=datetime('now')",
+        (media_id, caption, thumbnail_url, permalink),
+    )
+    conn.commit()
+    conn.close()
+
+
+def any_users_exist() -> bool:
+    conn = get_conn()
+    row = conn.execute("SELECT 1 FROM users LIMIT 1").fetchone()
+    conn.close()
+    return row is not None
+
+
+def get_user_by_username(username: str):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+    conn.close()
+    return row
+
+
+def get_user_by_id(user_id: int):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def create_user(username: str, password_hash: str, role: str) -> int:
+    conn = get_conn()
+    cur = conn.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
+        (username, password_hash, role),
+    )
+    conn.commit()
+    user_id = cur.lastrowid
+    conn.close()
+    return user_id
+
+
+def list_users():
+    conn = get_conn()
+    rows = conn.execute("SELECT id, username, role, created_at FROM users ORDER BY id").fetchall()
+    conn.close()
+    return rows
+
+
+def delete_user(user_id: int):
+    conn = get_conn()
+    conn.execute("DELETE FROM users WHERE id=?", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def save_ai_score(message_id: int, tone: int, completeness: int, overall: int, flagged: bool, reasoning: str):
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO ai_scores (message_id, tone_score, completeness_score, overall_score, flagged, reasoning) "
+        "VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(message_id) DO UPDATE SET tone_score=excluded.tone_score, "
+        "completeness_score=excluded.completeness_score, overall_score=excluded.overall_score, "
+        "flagged=excluded.flagged, reasoning=excluded.reasoning",
+        (message_id, tone, completeness, overall, int(flagged), reasoning),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_last_message_before(conversation_id: int, before_message_id: int, sender_type: str):
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT * FROM messages WHERE conversation_id=? AND sender_type=? AND id<? "
+        "ORDER BY id DESC LIMIT 1",
+        (conversation_id, sender_type, before_message_id),
+    ).fetchone()
+    conn.close()
+    return row
+
+
+def get_operator_quality_stats(ig_account_id: int | None = None):
+    conn = get_conn()
+    where = "WHERE m.operator_name IS NOT NULL"
+    params = []
+    if ig_account_id:
+        where += " AND c.ig_account_id=?"
+        params.append(ig_account_id)
+    rows = conn.execute(
+        "SELECT m.operator_name AS operator_name, "
+        "AVG(s.overall_score) AS avg_quality, "
+        "SUM(s.flagged) AS flagged_count, "
+        "COUNT(*) AS scored_count "
+        "FROM ai_scores s JOIN messages m ON m.id = s.message_id "
+        "JOIN conversations c ON c.id = m.conversation_id "
+        f"{where} "
+        "GROUP BY m.operator_name",
+        params,
+    ).fetchall()
+    conn.close()
+    return {r["operator_name"]: dict(r) for r in rows}
+
+
+def get_flagged_messages(limit: int = 20, ig_account_id: int | None = None):
+    conn = get_conn()
+    where = "WHERE s.flagged=1"
+    params = []
+    if ig_account_id:
+        where += " AND c.ig_account_id=?"
+        params.append(ig_account_id)
+    params.append(limit)
+    rows = conn.execute(
+        "SELECT s.*, m.text AS message_text, m.operator_name, m.conversation_id, m.sent_at "
+        "FROM ai_scores s JOIN messages m ON m.id = s.message_id "
+        "JOIN conversations c ON c.id = m.conversation_id "
+        f"{where} ORDER BY s.id DESC LIMIT ?",
+        params,
+    ).fetchall()
+    conn.close()
+    return rows
+
+
+def get_team_stats(ig_account_id: int | None = None):
+    conn = get_conn()
+    sla_minutes = get_sla_minutes()
+    acc_filter = " AND ig_account_id=?" if ig_account_id else ""
+    acc_params = [ig_account_id] if ig_account_id else []
+
+    totals = conn.execute(
+        f"SELECT status, COUNT(*) AS n FROM conversations WHERE 1=1{acc_filter} GROUP BY status", acc_params
+    ).fetchall()
+    frt = conn.execute(
+        "SELECT AVG((julianday(first_response_at) - julianday(created_at)) * 24 * 60) AS avg_frt, "
+        f"COUNT(*) AS n FROM conversations WHERE first_response_at IS NOT NULL{acc_filter}",
+        acc_params,
+    ).fetchone()
+    ttr = conn.execute(
+        "SELECT AVG((julianday(closed_at) - julianday(created_at)) * 24 * 60) AS avg_ttr, "
+        f"COUNT(*) AS n FROM conversations WHERE closed_at IS NOT NULL{acc_filter}",
+        acc_params,
+    ).fetchone()
+    sla = conn.execute(
+        "SELECT COUNT(*) AS total, "
+        "SUM(CASE WHEN (julianday(first_response_at) - julianday(created_at)) * 24 * 60 <= ? THEN 1 ELSE 0 END) AS within "
+        f"FROM conversations WHERE first_response_at IS NOT NULL{acc_filter}",
+        [sla_minutes] + acc_params,
+    ).fetchone()
+    overdue_now = conn.execute(
+        "SELECT COUNT(*) AS n FROM conversations "
+        "WHERE first_response_at IS NULL AND status != 'closed' "
+        f"AND (julianday('now') - julianday(created_at)) * 24 * 60 > ?{acc_filter}",
+        [sla_minutes] + acc_params,
+    ).fetchone()
+    ai_acc_filter = " AND c.ig_account_id=?" if ig_account_id else ""
+    ai_quality = conn.execute(
+        "SELECT AVG(s.overall_score) AS avg_q, COUNT(*) AS n FROM ai_scores s "
+        f"JOIN messages m ON m.id=s.message_id JOIN conversations c ON c.id=m.conversation_id WHERE 1=1{ai_acc_filter}",
+        acc_params,
+    ).fetchone()
+    flagged_total = conn.execute(
+        "SELECT COUNT(*) AS n FROM ai_scores s "
+        f"JOIN messages m ON m.id=s.message_id JOIN conversations c ON c.id=m.conversation_id WHERE s.flagged=1{ai_acc_filter}",
+        acc_params,
+    ).fetchone()
+    conn.close()
+    sla_pct = round((sla["within"] / sla["total"]) * 100) if sla["total"] else None
+    return {
+        "by_status": {r["status"]: r["n"] for r in totals},
+        "avg_frt_minutes": frt["avg_frt"],
+        "frt_sample": frt["n"],
+        "avg_ttr_minutes": ttr["avg_ttr"],
+        "ttr_sample": ttr["n"],
+        "sla_minutes": sla_minutes,
+        "sla_compliance_pct": sla_pct,
+        "sla_sample": sla["total"],
+        "sla_overdue_now": overdue_now["n"],
+        "avg_ai_quality": ai_quality["avg_q"],
+        "ai_quality_sample": ai_quality["n"],
+        "ai_flagged_total": flagged_total["n"],
+    }
+
+
+def get_daily_volume(days: int = 14, ig_account_id: int | None = None):
+    conn = get_conn()
+    acc_filter = " AND ig_account_id=?" if ig_account_id else ""
+    params = [f"-{days - 1} days"] + ([ig_account_id] if ig_account_id else [])
+    rows = conn.execute(
+        "SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n "
+        "FROM conversations "
+        f"WHERE date(created_at) >= date('now', ?){acc_filter} "
+        "GROUP BY day ORDER BY day",
+        params,
+    ).fetchall()
+    conn.close()
+    by_day = {r["day"]: r["n"] for r in rows}
+    today = datetime.now(timezone.utc).date()
+    result = []
+    for i in range(days - 1, -1, -1):
+        d = (today - timedelta(days=i)).isoformat()
+        result.append({"date": d, "count": by_day.get(d, 0)})
+    return result
+
+
+def get_operator_stats(ig_account_id: int | None = None):
+    conn = get_conn()
+    acc_filter = " AND c.ig_account_id=?" if ig_account_id else ""
+    acc_params = [ig_account_id] if ig_account_id else []
+    rows = conn.execute(
+        "SELECT m.operator_name AS operator_name, COUNT(*) AS total_replies, "
+        "COUNT(DISTINCT m.conversation_id) AS conversations_replied "
+        "FROM messages m JOIN conversations c ON c.id = m.conversation_id "
+        f"WHERE m.sender_type='operator' AND m.operator_name IS NOT NULL{acc_filter} "
+        "GROUP BY m.operator_name",
+        acc_params,
+    ).fetchall()
+    results = {r["operator_name"]: dict(r) for r in rows}
+
+    frt_rows = conn.execute(
+        "WITH first_op_msg AS ("
+        "  SELECT conversation_id, operator_name, MIN(sent_at) AS frt_time"
+        "  FROM messages WHERE sender_type='operator' AND operator_name IS NOT NULL"
+        "  GROUP BY conversation_id"
+        ") "
+        "SELECT f.operator_name AS operator_name, "
+        "AVG((julianday(f.frt_time) - julianday(c.created_at)) * 24 * 60) AS avg_frt_minutes, "
+        "COUNT(*) AS first_responses "
+        "FROM first_op_msg f JOIN conversations c ON c.id = f.conversation_id "
+        f"WHERE 1=1{acc_filter} "
+        "GROUP BY f.operator_name",
+        acc_params,
+    ).fetchall()
+    for r in frt_rows:
+        d = results.setdefault(
+            r["operator_name"],
+            {"operator_name": r["operator_name"], "total_replies": 0, "conversations_replied": 0},
+        )
+        d["avg_frt_minutes"] = r["avg_frt_minutes"]
+        d["first_responses"] = r["first_responses"]
+
+    conn.close()
+
+    quality = get_operator_quality_stats(ig_account_id)
+    for name, d in results.items():
+        q = quality.get(name)
+        d["avg_quality"] = q["avg_quality"] if q else None
+        d["flagged_count"] = q["flagged_count"] if q else 0
+        d["scored_count"] = q["scored_count"] if q else 0
+
+    return sorted(results.values(), key=lambda r: r.get("total_replies", 0), reverse=True)
+
+
+def message_exists(raw_id: str) -> bool:
+    if not raw_id:
+        return False
+    conn = get_conn()
+    row = conn.execute("SELECT 1 FROM messages WHERE raw_id=? LIMIT 1", (raw_id,)).fetchone()
+    conn.close()
+    return row is not None
+
+
+def list_messages(conversation_id: int):
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT m.*, s.overall_score AS ai_score, s.reasoning AS ai_reasoning, s.flagged AS ai_flagged "
+        "FROM messages m LEFT JOIN ai_scores s ON s.message_id = m.id "
+        "WHERE m.conversation_id=? ORDER BY m.id ASC",
+        (conversation_id,),
+    ).fetchall()
+    conn.close()
+    return rows

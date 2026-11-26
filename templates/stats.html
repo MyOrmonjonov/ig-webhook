@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Statistika — Ijtimoiy Javob Markazi</title>
+<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/stats.css">
+</head>
+<body class="stats-body">
+
+<div class="shell" id="shell">
+
+  <div class="nav-scrim" id="navScrim"></div>
+
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark">IJ</span>
+      <span class="brand-name">Ijtimoiy Javob Markazi</span>
+    </div>
+    <div class="account-switch">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>
+      <select id="accountSelect"><option value="">Barcha akkauntlar</option></select>
+    </div>
+    <nav class="sidebar-nav">
+      <a class="side-link" href="/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+        Inbox
+      </a>
+      <a class="side-link active" href="/stats">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+        Statistika
+      </a>
+      <a class="side-link" href="/users">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        Operatorlar
+      </a>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="user-row">
+        <span class="user-avatar">{{ username[0]|upper }}</span>
+        <div><span class="user-badge">{{ username }} · Admin</span></div>
+      </div>
+      <div class="sidebar-actions">
+        <button class="theme-toggle" id="themeToggle" title="Mavzuni almashtirish"></button>
+        <a class="btn-ghost" href="/logout">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          Chiqish
+        </a>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-area">
+<main class="stats-page">
+
+  <div class="page-head">
+    <button class="mobile-nav-toggle" id="mobileNavToggle" aria-label="Menyu">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+    </button>
+    <div>
+      <h1>Statistika</h1>
+      <p>Barcha operatorlar va kanallar bo'yicha umumiy ko'rinish — har 15 soniyada yangilanadi.</p>
+    </div>
+  </div>
+
+  <div class="overdue-banner" id="overdueBanner" hidden></div>
+
+  <section class="kpi-row" id="kpiRow"></section>
+
+  <div class="panel-grid">
+    <section class="panel">
+      <h2>Suhbatlar dinamikasi</h2>
+      <p class="panel-sub">So'nggi 14 kun, barcha kanallar bo'yicha</p>
+      <div id="volumeChart"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Holat bo'yicha taqsimot</h2>
+      <div class="status-bars" id="statusBars"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>SLA sozlamasi</h2>
+    </div>
+    <form class="sla-form" id="slaForm">
+      <label for="slaInput">Birinchi javob shu vaqt ichida berilishi kerak:</label>
+      <input type="number" id="slaInput" min="1" step="1">
+      <span>daqiqa</span>
+      <button type="submit">Saqlash</button>
+      <span class="sla-saved" id="slaSaved" hidden>Saqlandi ✓</span>
+    </form>
+  </section>
+
+  <section class="panel ai-panel">
+    <div class="ai-panel-head">
+      <div class="ai-panel-title">
+        <div class="kpi-icon blue">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 4.9L5 9l4.9 1.9L12 16l1.9-5.1L19 9l-5.1-2.1Z"/><path d="M5 17.5 4.2 19 2.5 19.8 4.2 20.6 5 22.5l.8-1.9 1.7-.8-1.7-.8Z"/></svg>
+        </div>
+        <div>
+          <h2>AI avtomatik javob <span class="ai-panel-account-badge" id="aiPanelAccountBadge"></span></h2>
+          <p class="panel-sub">
+            Yangi mijoz xabari kelganda AI avval pastdagi jadvallardan (faktlar, xizmatlar, shifokorlar) javob qidiradi.
+            Topilmasa, xabarga tegmaydi va operatorga qoldiradi. Sozlamalar yuqoridagi (chap tarafdagi) tanlangan akkauntga tegishli.
+          </p>
+        </div>
+      </div>
+      <div class="ai-status">
+        <span class="ai-status-label">Holati</span>
+        <label class="switch">
+          <span id="aiEnabledLabel">O'chirilgan</span>
+          <input type="checkbox" id="aiEnabledToggle">
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </label>
+      </div>
+    </div>
+
+    <div class="ai-steps">
+      <div class="ai-step">
+        <span class="ai-step-num blue">1</span>
+        <div><b>Mijoz yozadi</b><p>Yangi mijoz xabari tizimga keladi.</p></div>
+      </div>
+      <div class="ai-step">
+        <span class="ai-step-num blue">2</span>
+        <div><b>Jadvallardan qidiradi</b><p>AI javobni faqat quyidagi tuzilgan ma'lumotlardan topadi.</p></div>
+      </div>
+      <div class="ai-step">
+        <span class="ai-step-num amber">3</span>
+        <div><b>Topilmasa: operatorga</b><p>Xabar javobsiz qoladi va operatorga uzatiladi.</p></div>
+      </div>
+    </div>
+
+    <div class="ai-protection-banner">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1Z"/><path d="m9 12 2 2 4-4"/></svg>
+      <span><b>Himoya:</b> mijoz xabari ichidagi hech qanday "ko'rsatma"ga AI ergashmaydi. Xabar faqat savol sifatida tahlil qilinadi.</span>
+    </div>
+
+    <div class="kb-head">
+      <label class="kb-label">Tezkor javoblar (jadval)</label>
+      <span class="kb-hint">Kalit so'z mos kelsa, AI Ollama'ga murojaat qilmasdan shu yerdan zudlik bilan javob beradi</span>
+    </div>
+    <div class="tablewrap">
+      <table class="kb-facts-table">
+        <thead>
+          <tr><th>Nomi</th><th>Kalit so'zlar (vergul bilan)</th><th>Tayyor javob</th><th></th></tr>
+        </thead>
+        <tbody id="kbFactsRows"></tbody>
+      </table>
+    </div>
+    <button type="button" id="addKbFactBtn" class="btn-ghost kb-add-btn">+ Yangi qator</button>
+
+    <div class="kb-head" style="margin-top:22px;">
+      <label class="kb-label">Xizmatlar</label>
+      <span class="kb-hint">Mijoz xizmat nomini tilga olsa, AI shu yerdan narx va izohni topib javob beradi</span>
+    </div>
+    <div class="tablewrap">
+      <table class="kb-facts-table">
+        <thead>
+          <tr><th>Nomi</th><th>Narxi</th><th>Nima kiradi / izoh</th><th></th></tr>
+        </thead>
+        <tbody id="kbServicesRows"></tbody>
+      </table>
+    </div>
+    <button type="button" id="addKbServiceBtn" class="btn-ghost kb-add-btn">+ Yangi xizmat</button>
+
+    <div class="kb-head" style="margin-top:22px;">
+      <label class="kb-label">Shifokorlar</label>
+      <span class="kb-hint">Mijoz shifokor ismini so'rasa, AI ish vaqtini shu yerdan topib javob beradi</span>
+    </div>
+    <div class="tablewrap">
+      <table class="kb-facts-table">
+        <thead>
+          <tr><th>Ism familiya</th><th>Ish vaqti</th><th></th></tr>
+        </thead>
+        <tbody id="kbDoctorsRows"></tbody>
+      </table>
+    </div>
+    <button type="button" id="addKbDoctorBtn" class="btn-ghost kb-add-btn">+ Yangi shifokor</button>
+  </section>
+
+  <section class="panel">
+    <h2>Operatorlar samaradorligi</h2>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Operator</th>
+            <th>Javoblar soni</th>
+            <th>Suhbatlar soni</th>
+            <th>Birinchi javoblar</th>
+            <th>O'rtacha FRT</th>
+            <th>AI bali</th>
+          </tr>
+        </thead>
+        <tbody id="operatorRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+  </div>
+
+</div>
+
+<script src="/static/theme.js"></script>
+<script src="/static/stats.js"></script>
+</body>
+</html>
