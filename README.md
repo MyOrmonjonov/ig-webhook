@@ -14,8 +14,12 @@ samaradorligini (FRT/TTR/SLA, AI sifat bali) kuzatib boradi.
   admin panelidan to'ldiriladi. Mos kelmasa, AI operatorga qoldiradi (hech
   qachon o'zidan javob o'ylab topmaydi)
 - **AI avtojavob** — kalit so'z/nom mos kelsa (kichik imlo xatolarini ham
-  kechiradi), Ollama'ga umuman murojaat qilmasdan zudlik bilan javob beradi
-- **AI sifat nazorati** — har bir operator (va AI) javobi alohida Ollama
+  kechiradi), modelga umuman murojaat qilmasdan zudlik bilan javob beradi
+- **Bilim bazasidan AI javobi** — kalit so'z topilmasa, bilim bazasi markdown
+  ko'rinishida modelga beriladi va u mijozning jonli savolini ("yuragim
+  sanchiyapti, kimga ko'rinay?") kerakli xizmatga o'zi bog'laydi. Narxni esa
+  hech qachon o'zidan yozmaydi — faqat jadvaldagi qiymat ishlatiladi
+- **AI sifat nazorati** — har bir operator (va AI) javobi alohida model
   chaqiruvi orqali baholanadi (ohang, to'liqlik), shubhali javoblar bayroq
   bilan belgilanadi
 - **Statistika** — FRT, TTR, SLA, suhbatlar dinamikasi, operatorlar reytingi
@@ -40,7 +44,9 @@ cp .env.example .env
 | `IG_BUSINESS_ID` | Instagram Business Account ID |
 | `SECRET_KEY` | Tasodifiy matn: `python -c "import secrets; print(secrets.token_hex(32))"` |
 | `PORT` | Lokal ishga tushirish porti (ixtiyoriy, standart 5000) |
-| `OLLAMA_HOST` | Ollama manzili (ixtiyoriy, standart `http://localhost:11434`) |
+| `LLM_BASE_URL` | AI provider manzili (standart `https://api.openai.com/v1`) |
+| `LLM_API_KEY` | Provider kaliti. Bo'sh qoldirilsa, tizim AI'siz ishlayveradi |
+| `LLM_MODEL` | Model nomi (standart `gpt-6.2-sol-healthcare`) |
 
 ## 2. Lokal ishga tushirish
 
@@ -51,18 +57,14 @@ python app.py
 `http://localhost:5000` ga kiring — birinchi marta ochganda admin
 akkaunt yaratish so'raladi (login/parol o'zingiz tanlaysiz).
 
-**Muhim:** mijozga yuboriladigan javoblar uchun LLM ISHLATILMAYDI — javob
-har doim admin to'ldirgan jadvallardan yoki qat'iy yozilgan matndan olinadi.
-Shuning uchun model qanchalik zaif bo'lsa ham, mijozga o'ylab topilgan
-("hallyutsinatsiya") javob ketmaydi.
+**Narx haqida muhim qoida:** narxni AI hech qachon o'zidan yozmaydi. Jadvalda
+narx bo'lsa, u so'zma-so'z ko'chiriladi; bo'lmasa — call-markazga yo'naltiriladi.
+Shuningdek AI tashxis qo'ymaydi va dori tavsiya qilmaydi. Savolga ishonchli javob
+topolmasa, suhbatni operatorga qoldiradi.
 
-Ollama faqat **ichki sifat bahosi** uchun kerak (operator javoblarini
-baholash). Usiz ham tizim to'liq ishlaydi — faqat "AI sifat bali"
-ko'rsatkichi bo'sh qoladi:
-
-```bash
-ollama pull qwen2.5:3b
-```
+`LLM_API_KEY` bo'sh qoldirilsa, tizim **to'liq ishlayveradi**: kalit so'z bo'yicha
+avtojavob va butun panel o'z holicha qoladi, faqat bilim bazasidan erkin javob
+yozish va "AI sifat bali" ko'rsatkichi o'chadi.
 
 ## 3. Meta webhook ulash
 
@@ -91,9 +93,8 @@ docker run -d --name ig-webhook --restart unless-stopped \
   ig-webhook
 ```
 
-`--network host` Ollama lokal portga (`127.0.0.1:11434`) ulanish uchun
-kerak. Agar Ollama boshqa kompyuterda ishlasa, `OLLAMA_HOST`ni o'sha
-kompyuterga ochilgan manzilga (masalan ngrok tunnel) o'rnating.
+Model tashqarida (provider API'sida) ishlagani uchun serverga hech qanday AI
+dasturi o'rnatilishi shart emas — RAM band bo'lmaydi va ngrok tunnel kerak emas.
 
 ## 5. Ko'p akkaunt qo'shish
 

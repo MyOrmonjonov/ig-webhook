@@ -169,6 +169,10 @@ MIGRATIONS = [
     "ALTER TABLE ig_accounts ADD COLUMN greeting_reply TEXT",
     "ALTER TABLE ig_accounts ADD COLUMN fallback_reply TEXT",
     "ALTER TABLE ig_accounts ADD COLUMN price_unknown_reply TEXT",
+    # Jadvallarga sig'maydigan erkin ma'lumot (filiallar, aksiyalar, to'lov
+    # shartlari, tayyorgarlik qoidalari...). AI o'qiydigan bilim bazasining
+    # oxiriga qo'shiladi. Markdown ko'rinishida, paneldan tahrirlanadi.
+    "ALTER TABLE ig_accounts ADD COLUMN kb_extra_md TEXT",
 ]
 
 
@@ -475,6 +479,75 @@ def set_ig_account_replies(account_id: int, greeting: str, fallback: str, price_
     )
     conn.commit()
     conn.close()
+
+
+def set_kb_extra_md(account_id: int, text: str):
+    conn = get_conn()
+    conn.execute("UPDATE ig_accounts SET kb_extra_md=? WHERE id=?", (text, account_id))
+    conn.commit()
+    conn.close()
+
+
+# Narxi kiritilmagan xizmatlar uchun jadvalga shu belgi qo'yiladi. AI'ga
+# "bu yerda narx YO'Q" degani aniq ko'rinishi kerak — bo'sh katak qoldirilsa,
+# model uni e'tibordan chetda qoldirib, narxni o'zidan yozib yuborishi mumkin.
+NO_PRICE_MARKER = "NARX KIRITILMAGAN"
+
+
+def build_kb_markdown(ig_account_id: int) -> str:
+    """Bilim bazasini AI o'qiydigan markdown matnga aylantiradi.
+
+    Jadvallar (faktlar / xizmatlar / shifokorlar) admin uchun qulay — panelda
+    tahrirlanadi, narx aniq bitta katakda turadi. AI uchun esa markdown qulay —
+    hammasini bir qarashda ko'radi va mijozning jonli gapini (masalan "yuragim
+    sanchiyapti") kerakli xizmatga o'zi bog'laydi. Shuning uchun saqlash
+    jadvalda qoladi, AI'ga esa shu funksiya .md qilib uzatadi.
+    """
+    conn = get_conn()
+    facts = conn.execute(
+        "SELECT label, answer FROM kb_facts WHERE ig_account_id=? ORDER BY id", (ig_account_id,)
+    ).fetchall()
+    services = conn.execute(
+        "SELECT name, price, description FROM kb_services WHERE ig_account_id=? ORDER BY name",
+        (ig_account_id,),
+    ).fetchall()
+    doctors = conn.execute(
+        "SELECT full_name, schedule FROM kb_doctors WHERE ig_account_id=? ORDER BY full_name",
+        (ig_account_id,),
+    ).fetchall()
+    extra = conn.execute(
+        "SELECT kb_extra_md FROM ig_accounts WHERE id=?", (ig_account_id,)
+    ).fetchone()
+    conn.close()
+
+    parts = ["# Klinika ma'lumotlari"]
+
+    if facts:
+        parts.append("\n## Umumiy\n")
+        for f in facts:
+            parts.append(f"- **{f['label']}:** {f['answer']}")
+
+    if services:
+        parts.append("\n## Xizmatlar va narxlar\n")
+        parts.append("| Xizmat | Narx | Izoh |")
+        parts.append("|---|---|---|")
+        for s in services:
+            price = (s["price"] or "").strip() or NO_PRICE_MARKER
+            parts.append(f"| {s['name']} | {price} | {(s['description'] or '').strip() or '—'} |")
+
+    if doctors:
+        parts.append("\n## Shifokorlar\n")
+        parts.append("| Shifokor | Ish vaqti |")
+        parts.append("|---|---|")
+        for d in doctors:
+            parts.append(f"| {d['full_name']} | {(d['schedule'] or '').strip() or '—'} |")
+
+    extra_md = ((extra["kb_extra_md"] if extra else "") or "").strip()
+    if extra_md:
+        parts.append("\n## Qo'shimcha ma'lumot\n")
+        parts.append(extra_md)
+
+    return "\n".join(parts)
 
 
 def get_ig_account_by_business_id(ig_business_id: str):

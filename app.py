@@ -29,6 +29,7 @@ from flask import Flask, jsonify, redirect, render_template, request, session, u
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
+import llm
 
 load_dotenv()
 
@@ -38,12 +39,10 @@ VERIFY_TOKEN = os.environ["VERIFY_TOKEN"]
 IG_BUSINESS_ID = os.environ.get("IG_BUSINESS_ID", "")
 GRAPH_URL = "https://graph.facebook.com/v21.0"
 
-OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434") + "/api/generate"
-OLLAMA_MODEL = "qwen2.5:3b"
-# Server kuchsiz (2 CPU yadro) bo'lgani uchun bir nechta so'rov bir vaqtda Ollama'ga
-# tushsa, bir-birini "sekinlashtirib" (yoki model qayta yuklanishini uzib) qolish xavfi
-# bor edi. Shu lock orqali Ollama'ga so'rovlar har doim navbat bilan, bittadan boradi.
-OLLAMA_LOCK = threading.Lock()
+# LLM sozlamalari llm.py ichida (.env'dagi LLM_* qatorlari). Ilgari bu yerda
+# Ollama turardi: serverda 1.9GB model yuklab, 2 CPU yadroni band qilardi va
+# so'rovlarni navbatga qo'yish uchun alohida lock kerak edi. Endi model tashqarida
+# ishlagani uchun na lock, na RAM kerak — parallel so'rovlar bemalol ketaveradi.
 
 app = Flask(__name__)
 app.secret_key = os.environ["SECRET_KEY"]
@@ -292,24 +291,18 @@ def ensure_customer_cached(ig_id: str, access_token: str):
     db.upsert_customer(ig_id, data.get("username"), data.get("name"), data.get("profile_pic"))
 
 
+SCORING_SYSTEM = (
+    "Sen klinikada mijozlarga xizmat ko'rsatish sifatini nazorat qiluvchi yordamchisan. "
+    "Mijozning xabari va operatorning javobi beriladi. Javobni baholab, FAQAT JSON qaytar:\n"
+    '{"tone": <1-5, muloyimlik>, "completeness": <1-5, savolga to\'liq javob berilganmi>, '
+    '"violation": <true/false, qo\'pollik, noto\'g\'ri ma\'lumot yoki tibbiy tavsiya bormi>, '
+    '"reasoning": "<bir jumlali izoh, o\'zbek tilida>"}'
+)
+
+
 def score_reply_with_ai(customer_text: str, operator_text: str):
-    prompt = (
-        "Sen mijozlarga xizmat ko'rsatish sifatini nazorat qiluvchi yordamchisan. "
-        "Mijozning xabari va operatorning javobi berilgan. Javobni quyidagi mezonlar bo'yicha baholab, "
-        "FAQAT JSON qaytar (boshqa hech qanday matn yozma):\n"
-        '{"tone": <1-5, muloyimlik>, "completeness": <1-5, savolga to\'liq javob berilganmi>, '
-        '"violation": <true/false, qo\'pol yoki noto\'g\'ri ma\'lumot bormi>, "reasoning": "<bir jumlali izoh, o\'zbek tilida>"}\n\n'
-        f"Mijoz xabari: {customer_text}\n"
-        f"Operator javobi: {operator_text}"
-    )
-    with OLLAMA_LOCK:
-        resp = requests.post(
-            OLLAMA_URL,
-            json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "format": "json"},
-            timeout=60,
-        )
-    resp.raise_for_status()
-    result = json.loads(resp.json()["response"])
+    prompt = f"Mijoz xabari: {customer_text}\nOperator javobi: {operator_text}"
+    result = llm.chat_json(SCORING_SYSTEM, prompt, max_tokens=300)
     tone = max(1, min(5, int(result.get("tone", 3))))
     completeness = max(1, min(5, int(result.get("completeness", 3))))
     violation = bool(result.get("violation", False))
@@ -350,6 +343,61 @@ DEFAULT_FALLBACK_REPLY = (
 DEFAULT_PRICE_UNKNOWN_REPLY = (
     "Ha, bizda {xizmat} mavjud. Aniq narxni bilish uchun call-markazimizga murojaat qiling: 1831."
 )
+
+# Bilim bazasidan javob yozishda AI'ga beriladigan ko'rsatma. Mijozga ketadigan
+# matn shu yerda yoziladi, shuning uchun qoidalar qat'iy va qisqa.
+#
+# Eng xavfli xato — narxni o'ylab topish: mijoz noto'g'ri narx eshitib klinikaga
+# kelsa, bu allaqachon real muammo. Shuning uchun narx AI'ga topshirilmaydi:
+# jadvalda narx bo'lsa, u so'zma-so'z ko'chiriladi; bo'lmasa, call-markaz.
+KB_REPLY_SYSTEM = """Sen klinikaning Instagram operatorisan. Mijozlarga iliq, qisqa (2-3 jumla) javob berasan.
+
+QAT'IY QOIDALAR:
+1. FAQAT quyidagi "BILIM BAZASI" bo'limidagi ma'lumotdan foydalan. U yerda yo'q narsani javobga yozma.
+2. Narxni HECH QACHON o'zingdan yozma va taxmin qilma. Jadvalda "{no_price}" turgan bo'lsa yoki
+   xizmat umuman jadvalda bo'lmasa — narx aytma, call-markazga yo'naltir.
+3. Mijoz shikoyatiga qarab QAYSI SHIFOKORGA murojaat qilishni aytish — mumkin va kerak
+   ("yuragim sanchiyapti" -> kardiolog). Bu yo'naltirish, tashxis emas.
+   Lekin TASHXIS qo'yma ("sizda falon kasallik bor"), dori nomini aytma va
+   davolash usulini tavsiya qilma. Bunday so'ralsa — shifokor ko'rigiga yo'naltir.
+   Holat shoshilinch ko'rinsa (kuchli og'riq, nafas qisishi, hushdan ketish),
+   kutmasdan shoshilinch yordamga murojaat qilishni maslahat ber.
+4. Mijoz qaysi tilda yozsa — o'sha tilda javob ber (o'zbekcha yoki ruscha). Tillarni aralashtirma.
+5. Markdown belgilaridan foydalanma (** yoki # yo'q) — Instagram ularni matn sifatida ko'rsatadi.
+6. Mijoz shikoyat qilsa, janjallashsa yoki murakkab/shaxsiy holat bo'lsa — javob yozma, operatorga qoldir.
+
+Javobni FAQAT shu JSON ko'rinishida qaytar:
+{{"javob": "<mijozga yuboriladigan matn>", "asos": "<bilim bazasining qaysi qatoriga tayandingiz>", "operatorga": <true/false>}}
+
+"operatorga" maydonini true qil, agar: savolga bilim bazasidan ishonchli javob topilmasa,
+tibbiy maslahat so'ralsa, shikoyat bo'lsa yoki javobingga o'zing ishonmasang.
+Bunday holatda "javob" maydonini bo'sh qoldir.
+
+BILIM BAZASI:
+{kb}"""
+
+
+def build_kb_reply(account, customer_text: str) -> tuple[str | None, str]:
+    """Bilim bazasi (.md) asosida javob yozadi.
+
+    Qaytaradi: (javob_matni yoki None, sabab). None qaytsa — javob yuborilmaydi
+    yoki fallback matn ketadi, suhbat operatorga qoladi.
+    """
+    kb_md = db.build_kb_markdown(account["id"])
+    system = KB_REPLY_SYSTEM.format(no_price=db.NO_PRICE_MARKER, kb=kb_md)
+    result = llm.chat_json(system, customer_text, max_tokens=500)
+
+    if result.get("operatorga"):
+        return None, f"AI operatorga qoldirdi: {result.get('asos', '')[:150]}"
+
+    answer = str(result.get("javob", "")).strip()
+    if not answer:
+        return None, "AI bo'sh javob qaytardi"
+    # Model qoidani unutib markdown yozib qo'ysa, Instagram uni yulduzchalari
+    # bilan ko'rsatadi — shuning uchun oxirgi himoya sifatida tozalab yuboramiz.
+    answer = answer.replace("**", "").replace("##", "").strip()
+    return answer, result.get("asos", "")[:150]
+
 
 # Taqqoslash db._norm() orqali amalga oshadi: kirill lotinga o'giriladi va
 # apostroflar tushiriladi. Shuning uchun bu yerda faqat LOTIN ko'rinishlari
@@ -442,12 +490,24 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str):
         # Umumiy savollar (ish vaqti, manzil, aloqa) — tayyor javobi bilan.
         answer = fact_match["answer"]
     else:
-        # Hech bir tuzilgan jadvalda (faktlar/xizmatlar/shifokorlar) mos
-        # narsa topilmasa, mijozni javobsiz qoldirmaymiz — qisqa raqamga
-        # yo'naltiruvchi qotib qolgan matn beramiz. Bu hech qachon Ollama
-        # chaqirmaydi, shuning uchun 100% ishonchli va tez yetib boradi.
-        is_fallback = True
-        answer = (account["fallback_reply"] or "").strip() or DEFAULT_FALLBACK_REPLY
+        # Kalit so'z qidiruvi hech narsa topmadi. Ilgari bu yerda darhol
+        # "javob bera olmadim, qo'ng'iroq qiling" matni ketardi — amalda 205
+        # mijoz xabaridan atigi 1 tasiga avtomatik javob berilgan, chunki jonli
+        # savol ("yuragim sanchiyapti, kimga ko'rinay?") hech qanday kalit
+        # so'zga tushmaydi. Endi shu bosqichda AI bilim bazasini .md ko'rinishida
+        # o'qib, savolni o'zi bog'laydi. Ishonchi bo'lmasa — eski fallback matn.
+        answer = None
+        if llm.enabled():
+            try:
+                answer, reason = build_kb_reply(account, customer_text)
+                log.info("[AI-KB] conv=%s: %s", conversation_id, reason)
+            except llm.LLMError as e:
+                # Balans tugashi, limit, tarmoq uzilishi — mijoz buni sezmasligi
+                # kerak, shuning uchun eski ishonchli matnga tushamiz.
+                log.warning("[AI-KB] conv=%s LLM xatosi: %s", conversation_id, e)
+        if not answer:
+            is_fallback = True
+            answer = (account["fallback_reply"] or "").strip() or DEFAULT_FALLBACK_REPLY
 
     try:
         if conversation["channel"] in ("dm", "story"):
