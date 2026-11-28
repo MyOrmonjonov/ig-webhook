@@ -1064,6 +1064,13 @@ def kb_page():
     return render_template("kb.html", role=session.get("role"), username=session.get("username"))
 
 
+@app.get("/ai")
+@login_required
+@admin_required
+def ai_page():
+    return render_template("ai.html", role=session.get("role"), username=session.get("username"))
+
+
 @app.get("/users/data")
 @login_required
 @admin_required

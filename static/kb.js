@@ -181,55 +181,6 @@ async function loadAll() {
   for (const name of Object.keys(ENTITIES)) {
     await loadEntity(name);
   }
-  await loadAiSettings();
-}
-
-async function loadAiSettings() {
-  if (!currentAccount) return;
-  try {
-    const d = await api(`/settings/ai?account=${currentAccount}`);
-    document.getElementById("aiEnabledToggle").checked = !!d.enabled;
-    document.getElementById("aiGreeting").value = d.greeting_reply || "";
-    document.getElementById("aiFallback").value = d.fallback_reply || "";
-    document.getElementById("aiPriceUnknown").value = d.price_unknown_reply || "";
-  } catch (err) {
-    showAiError("AI sozlamalarini yuklab bo'lmadi: " + err.message);
-  }
-}
-
-function showAiError(message) {
-  const box = document.getElementById("aiFormError");
-  box.textContent = message;
-  box.hidden = false;
-  setTimeout(() => { box.hidden = true; }, 4000);
-}
-
-function wireAiPanel() {
-  document.getElementById("aiSaveBtn").addEventListener("click", async () => {
-    if (!currentAccount) { showAiError("Avval akkaunt tanlang"); return; }
-    const btn = document.getElementById("aiSaveBtn");
-    btn.disabled = true;
-    try {
-      await api("/settings/ai", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          account: Number(currentAccount),
-          enabled: document.getElementById("aiEnabledToggle").checked,
-          greeting_reply: document.getElementById("aiGreeting").value,
-          fallback_reply: document.getElementById("aiFallback").value,
-          price_unknown_reply: document.getElementById("aiPriceUnknown").value,
-        }),
-      });
-      const original = btn.textContent;
-      btn.textContent = "Saqlandi ✓";
-      setTimeout(() => { btn.textContent = original; }, 2000);
-    } catch (err) {
-      showAiError("Saqlanmadi: " + err.message);
-    } finally {
-      btn.disabled = false;
-    }
-  });
 }
 
 function wireForm(entityName) {
@@ -295,7 +246,6 @@ async function wireAccountSelect() {
 (async function init() {
   wireTabs();
   Object.keys(ENTITIES).forEach(wireForm);
-  wireAiPanel();
   await wireAccountSelect();
   await loadAll();
 })();
