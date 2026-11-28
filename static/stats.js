@@ -356,15 +356,17 @@ function renderOperators(operators) {
   tbody.innerHTML = operators.map((o) => {
     const hasQ = o.avg_quality !== null && o.avg_quality !== undefined;
     const qCls = tierClass(o.avg_quality, 75, 50);
+    // Rahbar uchun quruq raqam ("68") emas, so'z bilan ham yoziladi.
+    const qWord = !hasQ ? "" : o.avg_quality >= 75 ? "Yaxshi" : o.avg_quality >= 50 ? "O'rtacha" : "Yomon";
     return `
     <tr>
-      <td>${o.operator_name}</td>
+      <td>${escapeHtml(o.operator_name)}</td>
       <td>${o.total_replies ?? 0}</td>
       <td>${o.conversations_replied ?? 0}</td>
       <td>${o.first_responses ?? 0}</td>
       <td>${fmtMinutes(o.avg_frt_minutes)}</td>
       <td>
-        ${hasQ ? `<span class="ai-score ${qCls}">${Math.round(o.avg_quality)}</span>` : "—"}
+        ${hasQ ? `<span class="ai-score ${qCls}">${qWord} · ${Math.round(o.avg_quality)}</span>` : "—"}
         ${o.flagged_count ? `<span class="ai-flag-badge" title="${o.flagged_count} ta ogohlantirish">⚑ ${o.flagged_count}</span>` : ""}
       </td>
     </tr>
