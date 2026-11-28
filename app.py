@@ -5,6 +5,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from datetime import datetime, timezone
 from functools import wraps
 
@@ -535,6 +536,28 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str):
         # yoqilgan bo'lishi boshqasiga ta'sir qilmaydi.
         return
 
+    # QOIDA 1 — "operator egalladi": suhbatda jonli operator allaqachon javob
+    # yozgan bo'lsa, AI umuman aralashmaydi. Aks holda mijoz bitta savolga
+    # ikkita turli javob oladi va operator aytgan gapni AI buzib qo'yishi mumkin.
+    if db.has_human_reply(conversation_id, AI_BOT_NAME):
+        log.info("[AI-AUTO] conv=%s: operator egallagan, AI aralashmadi", conversation_id)
+        return
+
+    # QOIDA 2 — "imkon berish": operator AYNI SHU DAQIQADA javob yozayotgan
+    # bo'lishi mumkin. Shuning uchun AI biroz kutadi va kutgandan keyin
+    # qaytadan tekshiradi — shu orada operator javob bergan bo'lsa, jim turadi.
+    delay = db.get_ai_delay_seconds()
+    if delay > 0:
+        time.sleep(delay)
+        if db.has_human_reply(conversation_id, AI_BOT_NAME):
+            log.info("[AI-AUTO] conv=%s: kutish vaqtida operator javob berdi, AI aralashmadi", conversation_id)
+            return
+        # Kutish paytida suhbat yopilgan bo'lishi ham mumkin.
+        fresh = db.get_conversation(conversation_id)
+        if fresh and fresh["status"] == "closed":
+            log.info("[AI-AUTO] conv=%s: kutish vaqtida suhbat yopildi, AI aralashmadi", conversation_id)
+            return
+
     fact_match = db.match_kb_fact(customer_text, account["id"])
     service_match = db.match_kb_service(customer_text, account["id"])
     doctor_match = db.match_kb_doctor(customer_text, account["id"])
@@ -842,7 +865,9 @@ def api_stats():
         "channels": db.get_channel_breakdown(account_id),
         "hourly": db.get_hourly_distribution(account_id),
         "reply_split": db.get_reply_source_split(account_id, AI_BOT_NAME),
+        "first_responder": db.get_first_responder_split(account_id, AI_BOT_NAME),
         "complaints": db.get_complaint_stats(account_id),
+        "ai_delay_seconds": db.get_ai_delay_seconds(),
     })
 
 
@@ -869,9 +894,11 @@ def api_get_ai_settings():
     account_id = request.args.get("account", type=int)
     account = db.get_ig_account(account_id) if account_id else None
     if not account:
-        return jsonify({"enabled": False, "greeting_reply": "", "fallback_reply": "", "price_unknown_reply": ""})
+        return jsonify({"enabled": False, "greeting_reply": "", "fallback_reply": "",
+                        "price_unknown_reply": "", "ai_delay_seconds": db.get_ai_delay_seconds()})
     return jsonify({
         "enabled": bool(account["ai_enabled"]),
+        "ai_delay_seconds": db.get_ai_delay_seconds(),
         # Bo'sh bo'lsa standart matn ko'rsatiladi, shunda admin nimani
         # tahrirlayotganini ko'rib turadi.
         "greeting_reply": (account["greeting_reply"] or "").strip() or DEFAULT_GREETING_REPLY,
@@ -890,6 +917,13 @@ def api_set_ai_settings():
         return jsonify({"error": "account majburiy"}), 400
     if "enabled" in body:
         db.set_ig_account_ai_enabled(account_id, bool(body.get("enabled")))
+    if "ai_delay_seconds" in body:
+        # Kutish vaqti BARCHA akkauntlar uchun umumiy (akkauntga bog'liq emas),
+        # shuning uchun settings jadvalida saqlanadi.
+        try:
+            db.set_ai_delay_seconds(int(body.get("ai_delay_seconds")))
+        except (TypeError, ValueError):
+            return jsonify({"error": "ai_delay_seconds butun son bo'lishi kerak"}), 400
     if any(k in body for k in ("greeting_reply", "fallback_reply", "price_unknown_reply")):
         db.set_ig_account_replies(
             account_id,

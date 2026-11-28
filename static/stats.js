@@ -53,6 +53,7 @@ async function load() {
   renderVolumeChart(data.daily_volume || []);
   renderChannelChart(data.channels || []);
   renderHourlyChart(data.hourly || []);
+  renderResponderChart(data.first_responder, data.ai_delay_seconds);
   loadComplaints();
   if (!slaEditedByUser) {
     document.getElementById("slaInput").value = data.team.sla_minutes;
@@ -161,6 +162,38 @@ function renderChannelChart(channels) {
         <span class="cat-name">${meta.label}</span>
         <span class="cat-track"><span class="cat-fill ${meta.cls}" style="width:${c.count ? Math.max(pct, 1.5) : 0}%"></span></span>
         <span class="cat-val"><b>${c.count}</b> · ${pct}%</span>
+      </div>`;
+  }).join("")}</div>`;
+  bindChartTips(el);
+}
+
+function renderResponderChart(fr, delaySeconds) {
+  const el = document.getElementById("responderChart");
+  if (!el || !fr) return;
+  const total = fr.total || 0;
+  if (!total) {
+    el.innerHTML = `<div class="empty-hint">Ma'lumot yo'q</div>`;
+    return;
+  }
+  const sub = document.getElementById("responderSub");
+  if (sub) {
+    sub.textContent = delaySeconds > 0
+      ? `AI javob berishdan oldin operatorga ${delaySeconds} soniya imkon beradi — shu vaqtda operator ulgursa, AI aralashmaydi`
+      : "AI darhol javob beradi — operatorga kutish vaqti berilmagan";
+  }
+  const rows = [
+    { label: "Operator javob berdi", count: fr.operator || 0, cls: "c1" },
+    { label: "AI javob berdi", count: fr.ai || 0, cls: "c3" },
+    { label: "Hali javobsiz", count: fr.unanswered || 0, cls: "c2" },
+  ];
+  el.innerHTML = `<div class="cat-rows">${rows.map((r) => {
+    const pct = Math.round((r.count / total) * 100);
+    return `
+      <div class="cat-row" data-tip="<b>${r.label}</b><br>${r.count} ta suhbat · ${pct}%">
+        <span class="cat-swatch ${r.cls}"></span>
+        <span class="cat-name">${r.label}</span>
+        <span class="cat-track"><span class="cat-fill ${r.cls}" style="width:${r.count ? Math.max(pct, 1.5) : 0}%"></span></span>
+        <span class="cat-val"><b>${r.count}</b> · ${pct}%</span>
       </div>`;
   }).join("")}</div>`;
   bindChartTips(el);

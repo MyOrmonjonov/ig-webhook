@@ -58,6 +58,10 @@ async function loadAiSettings() {
     document.getElementById("greetingReply").value = data.greeting_reply || "";
     document.getElementById("fallbackReply").value = data.fallback_reply || "";
     document.getElementById("priceUnknownReply").value = data.price_unknown_reply || "";
+    // Kutish vaqti barcha akkauntlar uchun umumiy, lekin shu so'rov bilan
+    // birga keladi — foydalanuvchi tahrirlayotgan bo'lsa ustiga yozmaymiz.
+    const delayInput = document.getElementById("aiDelayInput");
+    if (delayInput && !delayEditedByUser) delayInput.value = data.ai_delay_seconds ?? 60;
   } catch (err) {
     showAiMessage("AI sozlamalarini yuklab bo'lmadi: " + err.message);
   }
@@ -101,7 +105,36 @@ document.getElementById("aiEnabledToggle").addEventListener("change", async (e) 
   }
 });
 
+let delayEditedByUser = false;
+
+function wireDelayForm() {
+  const input = document.getElementById("aiDelayInput");
+  const form = document.getElementById("aiDelayForm");
+  if (!input || !form) return;
+  input.addEventListener("input", () => { delayEditedByUser = true; });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const seconds = Number(input.value);
+    if (!Number.isFinite(seconds) || seconds < 0) { showAiMessage("Noto'g'ri qiymat kiritildi"); return; }
+    if (!currentAccountId) { showAiMessage("Avval akkaunt tanlang"); return; }
+    try {
+      await api("/settings/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ account: Number(currentAccountId), ai_delay_seconds: seconds }),
+      });
+      delayEditedByUser = false;
+      const saved = document.getElementById("aiDelaySaved");
+      saved.hidden = false;
+      setTimeout(() => { saved.hidden = true; }, 2500);
+    } catch (err) {
+      showAiMessage("Saqlanmadi: " + err.message);
+    }
+  });
+}
+
 (async function init() {
+  wireDelayForm();
   await wireAccountSelect();
   await loadAiSettings();
 })();

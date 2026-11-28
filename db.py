@@ -127,6 +127,11 @@ CREATE INDEX IF NOT EXISTS idx_customer_flags_complaint ON customer_flags(is_com
 
 DEFAULT_SLA_MINUTES = 15
 
+# AI javob berishdan oldin operatorga beriladigan imkoniyat (soniya).
+# 60 soniya — operator yangi xabarni ko'rib, yozishni boshlashiga yetadi,
+# lekin mijozni ham uzoq kutdirmaydi. Paneldan o'zgartiriladi.
+DEFAULT_AI_DELAY_SECONDS = 60
+
 
 def get_setting(key: str, default: str | None = None) -> str | None:
     conn = get_conn()
@@ -148,6 +153,20 @@ def set_setting(key: str, value: str):
 
 def get_sla_minutes() -> int:
     return int(get_setting("sla_minutes", str(DEFAULT_SLA_MINUTES)))
+
+
+def get_ai_delay_seconds() -> int:
+    """AI javob berishdan oldin operatorga necha soniya imkon berishi.
+
+    0 = darhol javob beradi. Bu kutish faqat operator AYNI PAYTDA javob
+    yozayotgan holatni ushlash uchun — operator allaqachon javob yozgan
+    suhbatlarda AI umuman qatnashmaydi (buni kutish emas, alohida qoida
+    hal qiladi)."""
+    return int(get_setting("ai_delay_seconds", str(DEFAULT_AI_DELAY_SECONDS)))
+
+
+def set_ai_delay_seconds(seconds: int):
+    set_setting("ai_delay_seconds", str(max(0, int(seconds))))
 
 
 def get_conn():
@@ -1069,6 +1088,69 @@ def get_reply_source_split(ig_account_id: int | None = None, ai_name: str = "AI 
     total = row["total"] or 0
     ai = row["ai"] or 0
     return {"ai": ai, "human": total - ai, "total": total}
+
+
+def get_conversation(conversation_id: int):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def has_human_reply(conversation_id: int, ai_name: str = "AI yordamchisi") -> bool:
+    """Shu suhbatda JONLI operator (AI emas) javob yozganmi.
+
+    True bo'lsa — suhbatni operator o'z zimmasiga olgan, AI boshqa
+    aralashmasligi kerak: aks holda mijozga ikkita turli javob ketadi.
+    """
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT 1 FROM messages WHERE conversation_id=? AND sender_type='operator' "
+        "AND COALESCE(operator_name,'') != ? LIMIT 1",
+        (conversation_id, ai_name),
+    ).fetchone()
+    conn.close()
+    return row is not None
+
+
+def get_first_responder_split(ig_account_id: int | None = None, ai_name: str = "AI yordamchisi"):
+    """Suhbatlarning nechtasiga BIRINCHI javobni operator berdi, nechtasiga AI.
+
+    get_reply_source_split() xabarlarni sanaydi (bitta suhbatda 5 ta javob
+    bo'lsa, 5 deb sanaydi). Bu esa SUHBAT darajasida ishlaydi va "kim
+    birinchi ulgurdi" degan savolga javob beradi — rahbarga aynan shu kerak:
+    AI qancha ishni o'z zimmasiga oldi, qanchasini operator oldi.
+    """
+    conn = get_conn()
+    acc_filter = " AND c.ig_account_id=?" if ig_account_id else ""
+    params = [ai_name] + ([ig_account_id] if ig_account_id else [])
+    row = conn.execute(
+        "WITH first_reply AS ("
+        "  SELECT conversation_id, operator_name,"
+        "         ROW_NUMBER() OVER (PARTITION BY conversation_id ORDER BY id) AS rn"
+        "  FROM messages WHERE sender_type='operator'"
+        ") "
+        "SELECT "
+        "  SUM(CASE WHEN f.operator_name = ? THEN 1 ELSE 0 END) AS ai, "
+        "  COUNT(*) AS answered "
+        "FROM first_reply f JOIN conversations c ON c.id = f.conversation_id "
+        f"WHERE f.rn = 1{acc_filter}",
+        params,
+    ).fetchone()
+    total = conn.execute(
+        f"SELECT COUNT(*) AS n FROM conversations c WHERE 1=1{acc_filter}",
+        [ig_account_id] if ig_account_id else [],
+    ).fetchone()
+    conn.close()
+    answered = row["answered"] or 0
+    ai = row["ai"] or 0
+    return {
+        "ai": ai,
+        "operator": answered - ai,
+        "answered": answered,
+        "unanswered": (total["n"] or 0) - answered,
+        "total": total["n"] or 0,
+    }
 
 
 def get_daily_volume(days: int = 14, ig_account_id: int | None = None):

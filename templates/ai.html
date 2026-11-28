@@ -122,6 +122,19 @@
     </div>
 
     <div class="kb-head">
+      <label class="kb-label">Operatorga imkon berish</label>
+      <span class="kb-hint">Operator allaqachon javob yozgan suhbatga AI umuman aralashmaydi — bu doimiy qoida. Quyidagi vaqt esa YANGI suhbatlar uchun: AI shuncha kutadi, shu orada operator ulgursa, AI jim turadi.</span>
+    </div>
+    <form class="sla-form" id="aiDelayForm">
+      <label for="aiDelayInput">AI javob berishdan oldin kutadi:</label>
+      <input type="number" id="aiDelayInput" min="0" step="10">
+      <span>soniya</span>
+      <button type="submit">Saqlash</button>
+      <span class="sla-saved" id="aiDelaySaved" hidden>Saqlandi ✓</span>
+    </form>
+    <p class="panel-sub" style="margin-top:6px;">0 — AI darhol javob beradi. 60 soniya — operator xabarni ko'rib ulgurishiga yetadi, mijoz ham uzoq kutmaydi.</p>
+
+    <div class="kb-head" style="margin-top:22px;">
       <label class="kb-label">Doimiy javob matnlari</label>
       <span class="kb-hint">Bu matnlar jadvallarga bog'liq emas — telefon raqami o'zgarsa shu yerdan yangilang</span>
     </div>
