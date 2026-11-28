@@ -1,4 +1,5 @@
 :root{
+  color-scheme: light;
   --bg:#F4F5F8;
   --sidebar-bg:#FBFBFD;
   --surface:#FFFFFF;
@@ -34,6 +35,7 @@
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
+    color-scheme: dark;
     --bg:#0B0D12;
     --sidebar-bg:#10131A;
     --surface:#141923;
@@ -62,6 +64,7 @@
   }
 }
 :root[data-theme="dark"]{
+  color-scheme: dark;
   --bg:#0B0D12;
   --sidebar-bg:#10131A;
   --surface:#141923;
@@ -142,6 +145,9 @@ button{ cursor:pointer; }
   border:none; background:transparent; outline:none;
   color:var(--ink); font-size:0.78rem; font-family:inherit;
   cursor:pointer;
+}
+.account-switch select option{
+  background:var(--surface); color:var(--ink);
 }
 .pill.account-pill{
   background:var(--ai-soft); color:var(--ai);
