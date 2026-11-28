@@ -379,21 +379,69 @@ def _stem_match(kw_word: str, text_words) -> bool:
     return any(len(tw) >= 4 and tw.startswith(stem) for tw in text_words)
 
 
-def _words_match(name_words, text_words) -> bool:
-    """Aniq so'z mos kelsa — True. Mos kelmasa, kichik yozuv xatolarini ham
-    (masalan "Kariolog" o'rniga "Kardiolog") kechiradigan yumshoq (fuzzy)
-    taqqoslash qo'llaniladi — bu hali ham FAQAT bizning o'z nomlarimiz bilan
-    taqqoslanadi, shuning uchun yangi fakt o'ylab topish xavfi yo'q.
+# Kundalik so'zlar. Bular xizmat yoki shifokor nomi ichida uchrashi mumkin,
+# lekin O'ZI bilan hech narsani aniqlamaydi. Masalan "Reanimatsiya o'rni
+# (24 soat)" nomidagi "soat" — mijoz "ertaga soat nechiga borsam" deb
+# so'raganda shu xizmatga mos kelib, reanimatsiya narxi chiqib ketgan edi.
+# Shu sababli bu so'zlar moslashtirishda umuman hisobga olinmaydi.
+_GENERIC_WORDS = {
+    "soat", "soatda", "soatlar", "vaqt", "vaqti", "vaqtda", "kun", "kuni", "kunlari",
+    "hafta", "haftada", "oyda", "yili", "ertaga", "bugun", "kecha", "kechqurun",
+    "narx", "narxi", "narxlar", "qancha", "qanchadan", "pul", "summa",
+    "bola", "bolalar", "katta", "kichik", "yangi", "eski", "umumiy", "oddiy",
+    "ish", "ishlar", "joy", "joyi", "orni", "turi", "turlari", "xizmat", "xizmatlar",
+    "kerak", "mumkin", "boladi", "bormi", "yoki", "uchun", "bilan", "haqida",
+    "murojaat", "murojat", "qilsam", "qilish", "yozilish", "yozilsam", "keldim",
+    "iltimos", "rahmat", "salom", "yaxshi", "yomon", "mavjud", "bor", "yoq",
+}
 
-    Chegara 0.8 emas, 0.85 — 0.8'da "Munojat" (bir shifokor ismi) oddiy
-    "murojaat" so'ziga mos kelib, mijozning "kimga murojaat qilsam bo'ladi"
-    degan umuman boshqa savoliga shu shifokorni chiqarib yuborgan edi
-    (ratio aynan 0.8). Haqiqiy yozuv xatolari (kariolog/kardiolog — 0.94,
-    nevralog/nevrolog — 0.875) 0.85'dan yuqori qoladi."""
-    if any(w in text_words for w in name_words):
+
+def _is_identifying(word: str, min_len: int) -> bool:
+    """So'z biror narsani ANIQLAY oladimi — ya'ni u yetarlicha o'ziga xosmi."""
+    return len(word) >= min_len and word not in _GENERIC_WORDS
+
+
+def _words_match(name_words, text_words, min_len: int = 5) -> bool:
+    """Nom so'zlari mijoz matnida uchraydimi — tasodifiy mos kelishdan himoyalangan.
+
+    Avval bu funksiya har qanday so'zni, hatto imlo xatosi bilan ham (0.85)
+    mos deb hisoblardi. Amalda bu xato javoblarga olib keldi:
+      - mijoz "murojat" deb yozgan -> shifokor ismi "Munojat" (0.857) chiqdi;
+      - mijoz "soat nechiga" deb so'ragan -> "Reanimatsiya o'rni (24 soat)" chiqdi.
+
+    Shuning uchun endi uch qavat himoya bor:
+      1) kundalik so'zlar (_GENERIC_WORDS) va juda qisqa so'zlar tashlanadi;
+      2) BITTA so'z bo'yicha mos kelish uchun imlo deyarli aniq bo'lishi kerak
+         (0.92) — "kariolog"/"kardiolog" (0.94) o'tadi, "murojat"/"munojat"
+         (0.857) o'tmaydi;
+      3) IKKI va undan ortiq so'z mos kelsa, imlo erkinroq (0.85) — chunki
+         ikkita so'zning bir vaqtda tasodifan mos kelishi deyarli imkonsiz.
+
+    Topa olmaslik — xato javob berishdan ko'ra xavfsizroq: bunday holatda
+    savol AI'ning bilim bazasi orqali javoblanadi yoki operatorga qoladi.
+    """
+    candidates = [w for w in name_words if _is_identifying(w, min_len)]
+    if not candidates:
+        return False
+
+    exact = sum(1 for w in candidates if w in text_words)
+    if exact >= 2:
         return True
-    for nw in name_words:
-        if difflib.get_close_matches(nw, text_words, n=1, cutoff=0.85):
+
+    close = 0
+    for nw in candidates:
+        if nw in text_words:
+            close += 1
+        elif difflib.get_close_matches(nw, text_words, n=1, cutoff=0.85):
+            close += 1
+    if close >= 2:
+        return True
+
+    # Bitta so'z qolganda — faqat aniq yoki deyarli aniq yozilgan bo'lsa.
+    if exact == 1:
+        return True
+    for nw in candidates:
+        if difflib.get_close_matches(nw, text_words, n=1, cutoff=0.92):
             return True
     return False
 
@@ -414,7 +462,7 @@ def match_kb_service(text: str, ig_account_id: int):
     word_counts = {}
     for s in services:
         for w in set(_norm(s["name"]).split()):
-            if len(w) >= 4:
+            if _is_identifying(w, 4):
                 word_counts[w] = word_counts.get(w, 0) + 1
 
     for service in services:
@@ -429,9 +477,9 @@ def match_kb_service(text: str, ig_account_id: int):
         #    (imlo xatolarini kechirib) qidiriladi.
         name_words = [
             w for w in _norm(service["name"]).split()
-            if len(w) >= 4 and word_counts.get(w, 0) == 1
+            if _is_identifying(w, 4) and word_counts.get(w, 0) == 1
         ]
-        if name_words and _words_match(name_words, text_words):
+        if name_words and _words_match(name_words, text_words, min_len=4):
             return service
     return None
 
