@@ -99,4 +99,23 @@ document.getElementById("userForm").addEventListener("submit", async (e) => {
   load();
 });
 
+// Akkaunt tanlagich sidebar'da UMUMIY (Inbox/Bilim bazasi/AI bilan bitta xil
+// #accountSelect va "inbox_account" kaliti) — Operatorlar ro'yxati akkauntga
+// bog'liq emas, shuning uchun bu yerda faqat tanlov saqlanib ko'rsatiladi.
+async function wireAccountSelect() {
+  try {
+    const sel = document.getElementById("accountSelect");
+    const accounts = await (await fetch("/accounts")).json();
+    sel.innerHTML = `<option value="">Barcha akkauntlar</option>` +
+      accounts.map((a) => `<option value="${a.id}">${a.label}</option>`).join("");
+    let saved = "";
+    try { saved = localStorage.getItem("inbox_account") || ""; } catch (_) { /* yo'q */ }
+    if (saved && accounts.some((a) => String(a.id) === saved)) sel.value = saved;
+    sel.addEventListener("change", () => {
+      try { localStorage.setItem("inbox_account", sel.value); } catch (_) { /* yo'q */ }
+    });
+  } catch (_) { /* akkauntlar kelmasa jim o'tiladi */ }
+}
+
+wireAccountSelect();
 load();
