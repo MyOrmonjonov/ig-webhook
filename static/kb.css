@@ -1,0 +1,57 @@
+.kb-account-switch{ margin-left:auto; }
+
+.kb-tabs{
+  display:flex;
+  gap:4px;
+  margin:18px 0;
+  border-bottom:1px solid var(--border);
+  padding-bottom:0;
+}
+.kb-tabs .tab{
+  flex:none;
+  padding:8px 16px;
+  border-radius:8px 8px 0 0;
+}
+.kb-tabs .tab.active{ background:var(--surface); border:1px solid var(--border); border-bottom-color:var(--surface); margin-bottom:-1px; }
+
+.kb-form{ display:flex; gap:10px; flex-wrap:wrap; align-items:flex-start; margin-bottom:16px; }
+.kb-form input, .kb-form textarea{
+  border:1px solid var(--border);
+  border-radius:8px;
+  padding:9px 12px;
+  background:var(--surface-2);
+  color:var(--ink);
+  outline:none;
+  font-family:inherit;
+  font-size:0.85rem;
+}
+.kb-form input:focus, .kb-form textarea:focus{ border-color:var(--accent); }
+.kb-form input[type="text"]{ min-width:160px; flex:1; }
+.kb-form textarea{ flex:2; min-width:220px; resize:vertical; }
+.kb-form button{
+  border:none;
+  background:var(--accent);
+  color:#fff;
+  padding:9px 16px;
+  border-radius:8px;
+  font-weight:500;
+  display:flex; align-items:center; gap:6px;
+  white-space:nowrap;
+}
+
+.kb-cell-edit{
+  width:100%;
+  border:1px solid var(--border);
+  border-radius:6px;
+  padding:6px 8px;
+  background:var(--surface-2);
+  color:var(--ink);
+  outline:none;
+  font-family:inherit;
+  font-size:0.85rem;
+  resize:vertical;
+}
+.kb-cell-edit:focus{ border-color:var(--accent); }
+
+.kb-row-actions{ display:flex; gap:6px; white-space:nowrap; }
+.kb-text-cell{ max-width:360px; white-space:pre-wrap; }

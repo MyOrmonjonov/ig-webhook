@@ -1057,6 +1057,13 @@ def users_page():
     return render_template("users.html", role=session.get("role"), username=session.get("username"))
 
 
+@app.get("/kb")
+@login_required
+@admin_required
+def kb_page():
+    return render_template("kb.html", role=session.get("role"), username=session.get("username"))
+
+
 @app.get("/users/data")
 @login_required
 @admin_required
