@@ -767,6 +767,34 @@ img.avatar{ object-fit:cover; background:var(--neutral-soft); }
   font-weight:500;
 }
 
+.ai-modal{ width:420px; max-width:92vw; max-height:88vh; overflow-y:auto; }
+.ai-field{
+  display:flex; flex-direction:column; gap:4px;
+  font-size:0.82rem; color:var(--ink-muted); margin-bottom:12px;
+}
+.ai-field select, .ai-field textarea{
+  border:1px solid var(--border);
+  border-radius:8px;
+  padding:8px 10px;
+  background:var(--surface-2);
+  color:var(--ink);
+  outline:none;
+  font-family:inherit;
+  font-size:0.88rem;
+  resize:vertical;
+}
+.ai-field select:focus, .ai-field textarea:focus{ border-color:var(--accent); }
+.ai-toggle-row{
+  flex-direction:row; align-items:center; justify-content:space-between;
+  font-size:0.88rem; color:var(--ink);
+}
+.ai-toggle-row input{ width:18px; height:18px; accent-color:var(--accent); }
+.ai-modal-actions{ display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }
+.ai-modal-actions #aiModalSave{
+  border:none; background:var(--accent); color:#fff;
+  padding:8px 14px; border-radius:8px; font-weight:500; cursor:pointer;
+}
+
 .window-warning{
   flex-shrink:0;
   display:flex; align-items:center; gap:8px;
