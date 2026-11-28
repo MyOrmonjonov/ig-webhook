@@ -174,10 +174,13 @@ def store_incoming(channel: str, customer_ig_id: str, text: str, raw_id: str | N
         return
     conversation = db.find_open_conversation(channel, customer_ig_id, account["id"], post_ref)
     conversation_id = conversation["id"] if conversation else db.create_conversation(channel, customer_ig_id, account["id"], post_ref)
-    db.add_message(conversation_id, "customer", text, raw_id)
+    message_id = db.add_message(conversation_id, "customer", text, raw_id)
     ensure_customer_cached(customer_ig_id, account["access_token"])
     log.info("[IN] %s | %s | conv=%s | %s: %s", account["label"], channel, conversation_id, customer_ig_id, text)
     threading.Thread(target=try_ai_auto_reply, args=(conversation_id, text), daemon=True).start()
+    # Shikoyat tahlili ALOHIDA oqimda — javob berish bilan bog'liq emas, sekin
+    # ishlasa yoki xato bersa ham mijozga javob kechikmasligi kerak.
+    threading.Thread(target=run_customer_classification, args=(message_id, text), daemon=True).start()
 
 
 class GraphAPIError(Exception):
@@ -309,6 +312,53 @@ def score_reply_with_ai(customer_text: str, operator_text: str):
     reasoning = str(result.get("reasoning", ""))[:300]
     overall = round(((tone + completeness) / 10) * 100)
     return tone, completeness, overall, violation, reasoning
+
+
+# SCORING_SYSTEM operator javobini baholaydi; bu esa aksincha — MIJOZ
+# xabarini o'qib, u shikoyat qilyaptimi yoki oddiy savol berayaptimi, shuni
+# aniqlaydi. Rahbarga "nechta norozi mijoz bor" degan ko'rsatkich shundan chiqadi.
+COMPLAINT_SYSTEM = (
+    "Sen klinikaga Instagram orqali kelgan MIJOZ xabarlarini tahlil qiluvchi yordamchisan. "
+    "Xabar shikoyatmi yoki yo'qligini aniqlaysan. FAQAT JSON qaytar:\n"
+    '{"is_complaint": <true/false>, "sentiment": "<positive|neutral|negative>", '
+    '"severity": <1-5>, "category": "<qisqa turkum>", "reasoning": "<bir jumlali izoh, o\'zbek tilida>"}\n\n'
+    "QOIDALAR:\n"
+    "- is_complaint = true FAQAT mijoz norozilik bildirsa: xizmatdan, kutish vaqtidan, "
+    "shifokor munosabatidan, narxdan, natija kechikishidan shikoyat qilsa, yoki klinikani yomonlasa.\n"
+    "- Oddiy savol (narx so'rash, yozilish, ish vaqti) shikoyat EMAS — is_complaint = false.\n"
+    "- severity: 1 = yengil norozilik, 5 = juda jiddiy (jahli chiqqan, sud/shikoyat bilan "
+    "qo'rqitmoqda, tibbiy xavf haqida gapirmoqda).\n"
+    "- category: qisqa turkum, masalan \"kutish vaqti\", \"xizmat sifati\", \"narx\", "
+    "\"shifokor munosabati\", \"natija kechikishi\", \"boshqa\".\n"
+    "- Shikoyat bo'lmasa severity = 1 va category = \"-\" qilib qo'y."
+)
+
+
+def classify_customer_message(customer_text: str):
+    result = llm.chat_json(COMPLAINT_SYSTEM, customer_text, max_tokens=250)
+    is_complaint = bool(result.get("is_complaint", False))
+    sentiment = str(result.get("sentiment", "neutral"))[:20]
+    try:
+        severity = max(1, min(5, int(result.get("severity", 1))))
+    except (TypeError, ValueError):
+        severity = 1
+    category = str(result.get("category", ""))[:60]
+    reasoning = str(result.get("reasoning", ""))[:300]
+    return is_complaint, sentiment, severity, category, reasoning
+
+
+def run_customer_classification(message_id: int, customer_text: str):
+    """Mijoz xabari shikoyatmi — fonda tekshiradi. Xato bo'lsa jim o'tiladi:
+    bu faqat statistika uchun, mijozga javob berishga umuman ta'sir qilmaydi."""
+    if not llm.enabled():
+        return
+    try:
+        is_complaint, sentiment, severity, category, reasoning = classify_customer_message(customer_text)
+        db.save_customer_flag(message_id, is_complaint, sentiment, severity, category, reasoning)
+        if is_complaint:
+            log.info("[SHIKOYAT] msg=%s | %s (jiddiylik %s): %s", message_id, category, severity, reasoning)
+    except Exception as e:
+        log.warning("[SHIKOYAT] %s uchun tahlil muvaffaqiyatsiz: %s", message_id, e)
 
 
 def run_ai_scoring(message_id: int, conversation_id: int, operator_text: str):
@@ -792,7 +842,16 @@ def api_stats():
         "channels": db.get_channel_breakdown(account_id),
         "hourly": db.get_hourly_distribution(account_id),
         "reply_split": db.get_reply_source_split(account_id, AI_BOT_NAME),
+        "complaints": db.get_complaint_stats(account_id),
     })
+
+
+@app.get("/stats/complaints")
+@login_required
+@admin_required
+def api_complaints():
+    account_id = request.args.get("account", type=int)
+    return jsonify([dict(r) for r in db.get_recent_complaints(ig_account_id=account_id)])
 
 
 @app.get("/stats/flagged")

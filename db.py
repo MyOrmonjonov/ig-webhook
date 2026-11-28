@@ -107,6 +107,22 @@ CREATE TABLE IF NOT EXISTS ai_scores (
     reasoning TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- MIJOZ xabarining ohangi. ai_scores OPERATOR javobini baholaydi, bu esa
+-- aksincha — mijozning o'zi shikoyat qilyaptimi, klinikani yomonlayaptimi,
+-- shuni belgilaydi. Rahbar "nechta norozi mijoz bor, kim, qachon yozgan"
+-- degan savolga shu jadval orqali javob oladi.
+CREATE TABLE IF NOT EXISTS customer_flags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id),
+    is_complaint INTEGER NOT NULL DEFAULT 0,
+    sentiment TEXT,             -- 'positive' | 'neutral' | 'negative'
+    severity INTEGER,           -- 1-5 (5 = eng jiddiy)
+    category TEXT,              -- 'kutish vaqti', 'xizmat sifati', 'narx', ...
+    reasoning TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_customer_flags_complaint ON customer_flags(is_complaint);
 """
 
 DEFAULT_SLA_MINUTES = 15
@@ -816,6 +832,74 @@ def save_ai_score(message_id: int, tone: int, completeness: int, overall: int, f
     )
     conn.commit()
     conn.close()
+
+
+def save_customer_flag(message_id: int, is_complaint: bool, sentiment: str,
+                       severity: int | None, category: str, reasoning: str):
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO customer_flags (message_id, is_complaint, sentiment, severity, category, reasoning) "
+        "VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(message_id) DO UPDATE SET is_complaint=excluded.is_complaint, "
+        "sentiment=excluded.sentiment, severity=excluded.severity, "
+        "category=excluded.category, reasoning=excluded.reasoning",
+        (message_id, int(is_complaint), sentiment, severity, category, reasoning),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_complaint_stats(ig_account_id: int | None = None):
+    """Rahbar uchun: nechta norozi mijoz bor va ularning nechtasi hali javobsiz."""
+    conn = get_conn()
+    acc_filter = " AND c.ig_account_id=?" if ig_account_id else ""
+    params = [ig_account_id] if ig_account_id else []
+    row = conn.execute(
+        "SELECT COUNT(*) AS total, "
+        "SUM(CASE WHEN f.severity >= 4 THEN 1 ELSE 0 END) AS severe, "
+        "SUM(CASE WHEN c.first_response_at IS NULL THEN 1 ELSE 0 END) AS unanswered "
+        "FROM customer_flags f "
+        "JOIN messages m ON m.id = f.message_id "
+        "JOIN conversations c ON c.id = m.conversation_id "
+        f"WHERE f.is_complaint=1{acc_filter}",
+        params,
+    ).fetchone()
+    scored = conn.execute(
+        "SELECT COUNT(*) AS n FROM customer_flags f "
+        "JOIN messages m ON m.id = f.message_id "
+        "JOIN conversations c ON c.id = m.conversation_id "
+        f"WHERE 1=1{acc_filter}",
+        params,
+    ).fetchone()
+    conn.close()
+    return {
+        "total": row["total"] or 0,
+        "severe": row["severe"] or 0,
+        "unanswered": row["unanswered"] or 0,
+        "scored_messages": scored["n"] or 0,
+    }
+
+
+def get_recent_complaints(limit: int = 25, ig_account_id: int | None = None):
+    """Oxirgi shikoyatlar: kim yozgan, qachon, nima degan, qanchalik jiddiy."""
+    conn = get_conn()
+    acc_filter = " AND c.ig_account_id=?" if ig_account_id else ""
+    params = ([ig_account_id] if ig_account_id else []) + [limit]
+    rows = conn.execute(
+        "SELECT f.severity, f.category, f.reasoning, f.sentiment, "
+        "m.id AS message_id, m.text, m.sent_at, "
+        "c.id AS conversation_id, c.channel, c.status, c.first_response_at, "
+        "cu.username AS cu_username, cu.name AS cu_name, c.customer_ig_id "
+        "FROM customer_flags f "
+        "JOIN messages m ON m.id = f.message_id "
+        "JOIN conversations c ON c.id = m.conversation_id "
+        "LEFT JOIN customers cu ON cu.ig_id = c.customer_ig_id "
+        f"WHERE f.is_complaint=1{acc_filter} "
+        "ORDER BY m.sent_at DESC LIMIT ?",
+        params,
+    ).fetchall()
+    conn.close()
+    return rows
 
 
 def get_last_message_before(conversation_id: int, before_message_id: int, sender_type: str):

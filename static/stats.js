@@ -53,6 +53,7 @@ async function load() {
   renderVolumeChart(data.daily_volume || []);
   renderChannelChart(data.channels || []);
   renderHourlyChart(data.hourly || []);
+  loadComplaints();
   if (!slaEditedByUser) {
     document.getElementById("slaInput").value = data.team.sla_minutes;
   }
@@ -231,8 +232,28 @@ function renderKpis(team) {
   // Kam javobsiz = yaxshi, shuning uchun shkala teskari (tierClass teskarisi).
   const unansweredCls = unansweredPct >= 50 ? "crit" : unansweredPct >= 20 ? "warn" : "good";
 
+  // Rahbar birinchi navbatda shu to'rt savolga javob izlaydi: nechtasiga javob
+  // berildi, nechtasi javobsiz, nechtasi kechikdi, javoblarning ohangi qanday.
+  // Shuning uchun kartalar aynan shu tartibda.
+  const answered = total - unanswered;
+  const answeredPct = total ? Math.round((answered / total) * 100) : 0;
+  const overdueNow = team.sla_overdue_now || 0;
+  const overdueCls = overdueNow > 0 ? (overdueNow >= 5 ? "crit" : "warn") : "good";
+  const complaints = team.complaints || {};
+  const complaintTotal = complaints.total || 0;
+  const complaintCls = complaintTotal === 0 ? "good" : (complaints.severe > 0 ? "crit" : "warn");
+
   const cards = [
     { label: "Jami suhbatlar", val: total, sub: "barcha kanallar bo'yicha", icon: "chat", color: "blue" },
+    {
+      label: "Javob berilgan",
+      tip: "Kamida bitta javob berilgan suhbatlar soni (operator yoki AI tomonidan).",
+      val: answered,
+      sub: total ? `jamining ${answeredPct}%` : "suhbat yo'q",
+      cls: answeredPct >= 80 ? "good" : answeredPct >= 50 ? "warn" : "crit",
+      icon: "check",
+      color: answeredPct >= 80 ? "green" : answeredPct >= 50 ? "amber" : "red",
+    },
     {
       // Javobsiz suhbatlar — eng harakatga chorlovchi ko'rsatkich: bu raqam
       // o'sib borsa, demak jamoa murojaatlarga ulgurmayapti.
@@ -243,6 +264,26 @@ function renderKpis(team) {
       cls: unansweredCls,
       icon: "alert",
       color: unansweredCls === "crit" ? "red" : unansweredCls === "warn" ? "amber" : "green",
+    },
+    {
+      label: "Kech qolgan",
+      tip: `Hali javob berilmagan va ochilganiga ${team.sla_minutes} daqiqadan oshgan suhbatlar — hoziroq javob berish kerak.`,
+      val: overdueNow,
+      sub: overdueNow ? `SLA chegarasi ${team.sla_minutes} daq` : "kechikkan suhbat yo'q",
+      cls: overdueCls,
+      icon: "clock",
+      color: overdueCls === "crit" ? "red" : overdueCls === "warn" ? "amber" : "green",
+    },
+    {
+      label: "Shikoyatlar",
+      tip: "AI mijoz xabarlarini o'qib, norozilik bildirganlarini belgilaydi. Jiddiy (4-5 ball) shikoyatlar alohida hisoblanadi.",
+      val: complaintTotal,
+      sub: complaintTotal
+        ? `${complaints.severe || 0} ta jiddiy · ${complaints.unanswered || 0} ta javobsiz`
+        : (complaints.scored_messages ? "norozi mijoz yo'q" : "hali tahlil qilinmagan"),
+      cls: complaintCls,
+      icon: "alert",
+      color: complaintCls === "crit" ? "red" : complaintCls === "warn" ? "amber" : "green",
     },
     { label: "O'rtacha FRT", tip: "FRT — First Response Time: mijoz yozgandan birinchi operator/AI javobigacha o'tgan o'rtacha vaqt.", val: fmtMinutes(team.avg_frt_minutes), sub: `${team.frt_sample || 0} ta suhbat bo'yicha`, icon: "clock", color: "blue" },
     { label: "O'rtacha TTR", tip: "TTR — Time to Resolution: suhbat ochilgandan to butunlay yopilgunga qadar o'tgan o'rtacha vaqt.", val: fmtMinutes(team.avg_ttr_minutes), sub: `${team.ttr_sample || 0} ta yopilgan suhbat`, icon: "history", color: "blue" },
@@ -257,10 +298,19 @@ function renderKpis(team) {
     },
   ];
 
+  // Javoblarning OHANGI: AI har bir javobni o'qib, muloyimlik va to'liqlik
+  // bo'yicha baholaydi. Rahbar uchun "yaxshi/o'rtacha/yomon" deb yoziladi —
+  // quruq raqamdan ko'ra tushunarliroq.
   const aiCls = tierClass(team.avg_ai_quality, 75, 50);
+  const q = team.avg_ai_quality;
+  const qLabel = (q === null || q === undefined) ? "—"
+    : q >= 75 ? `Yaxshi · ${Math.round(q)}`
+    : q >= 50 ? `O'rtacha · ${Math.round(q)}`
+    : `Yomon · ${Math.round(q)}`;
   cards.push({
-    label: "AI sifat bali",
-    val: team.avg_ai_quality === null || team.avg_ai_quality === undefined ? "—" : Math.round(team.avg_ai_quality),
+    label: "Javoblar ohangi",
+    tip: "AI har bir javobni muloyimlik va to'liqlik bo'yicha 100 ballik shkalada baholaydi. 75+ yaxshi, 50-75 o'rtacha, 50 dan past yomon.",
+    val: qLabel,
     sub: team.ai_quality_sample
       ? `${team.ai_quality_sample} ta javob · ${team.ai_flagged_total || 0} ta ogohlantirish`
       : "hali javob baholanmagan",
@@ -320,6 +370,55 @@ function renderOperators(operators) {
     </tr>
   `;
   }).join("");
+}
+
+function escapeHtml(s) {
+  return (s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function fmtWhen(iso) {
+  if (!iso) return "—";
+  // SQLite yozuvlari timezone'siz keladi (UTC deb olinadi), Graph API esa
+  // o'z offseti bilan — ikkalasini ham to'g'ri o'qiymiz.
+  const hasOffset = /T.*([zZ]|[+-]\d{2}:?\d{2})$/.test(iso);
+  const d = hasOffset ? new Date(iso) : new Date(iso.replace(" ", "T") + "Z");
+  if (isNaN(d.getTime())) return "—";
+  const mins = Math.floor((Date.now() - d.getTime()) / 60000);
+  const rel = mins < 1 ? "hozir" : mins < 60 ? `${mins} daq oldin`
+    : mins < 1440 ? `${Math.floor(mins / 60)} soat oldin`
+    : `${Math.floor(mins / 1440)} kun oldin`;
+  const exact = d.toLocaleString("uz-UZ", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return `${rel}<br><span class="ksub">${exact}</span>`;
+}
+
+const SEVERITY_LABEL = { 1: "Yengil", 2: "Yengil", 3: "O'rta", 4: "Jiddiy", 5: "Juda jiddiy" };
+
+async function loadComplaints() {
+  const panel = document.getElementById("complaintsPanel");
+  try {
+    const qs = accountFilter ? `?account=${accountFilter}` : "";
+    const rows = await (await fetch(`/stats/complaints${qs}`)).json();
+    if (!rows.length) { panel.hidden = true; return; }
+    panel.hidden = false;
+    document.getElementById("complaintsCount").textContent = `${rows.length} ta`;
+    document.getElementById("complaintRows").innerHTML = rows.map((r) => {
+      const who = r.cu_name || (r.cu_username ? "@" + r.cu_username : r.customer_ig_id);
+      const sev = r.severity || 1;
+      const sevCls = sev >= 4 ? "crit" : sev === 3 ? "warn" : "";
+      const answered = !!r.first_response_at;
+      return `
+      <tr>
+        <td><a href="/?conv=${r.conversation_id}" class="complaint-who">${escapeHtml(who)}</a></td>
+        <td class="complaint-text">${escapeHtml(r.text || "")}</td>
+        <td>${escapeHtml(r.category || "—")}</td>
+        <td><span class="ai-score ${sevCls}">${SEVERITY_LABEL[sev] || sev}</span></td>
+        <td><span class="pill ${answered ? "answered" : "new"}">${answered ? "Javob berilgan" : "Javobsiz"}</span></td>
+        <td>${fmtWhen(r.sent_at)}</td>
+      </tr>`;
+    }).join("");
+  } catch (_) {
+    panel.hidden = true;
+  }
 }
 
 document.getElementById("slaInput").addEventListener("input", () => { slaEditedByUser = true; });

@@ -380,7 +380,25 @@ function restoreFilters() {
   } catch (_) { /* localStorage yo'q bo'lsa standart holat qoladi */ }
 }
 
-function restoreActiveConversation() {
+async function restoreActiveConversation() {
+  // Statistikadagi shikoyat ro'yxatidan "/?conv=123" ko'rinishida kelinadi —
+  // bu holda localStorage'dagi oxirgi suhbat emas, aynan so'ralgani ochiladi.
+  const wanted = new URLSearchParams(location.search).get("conv");
+  if (wanted) {
+    if (!state.conversations.some((c) => String(c.id) === wanted)) {
+      // Suhbat boshqa akkauntga tegishli bo'lsa, joriy filtr uni yashirib
+      // turgan bo'ladi — filtrni olib tashlab, ro'yxatni qayta yuklaymiz.
+      state.accountFilter = "";
+      el.accountSelect.value = "";
+      saveFilters();
+      await refreshList();
+    }
+    if (state.conversations.some((c) => String(c.id) === wanted)) {
+      openConversation(Number(wanted));
+      history.replaceState(null, "", location.pathname);
+      return;
+    }
+  }
   try {
     const saved = localStorage.getItem("inbox_active");
     if (saved && state.conversations.some((c) => String(c.id) === saved)) {

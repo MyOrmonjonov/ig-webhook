@@ -437,6 +437,18 @@ tbody tr:last-child td{ border-bottom:none; }
   color:var(--crit);
 }
 
+/* Norozi mijozlar jadvali */
+.complaint-who{ color:var(--accent); font-weight:500; text-decoration:none; }
+.complaint-who:hover{ text-decoration:underline; }
+.complaint-text{
+  max-width:380px;
+  color:var(--ink-muted);
+  /* Uzun shikoyat butun jadvalni cho'zib yubormasligi uchun uch qatordan
+     keyin kesiladi — to'liq matni suhbatni ochganda ko'rinadi. */
+  display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical;
+  overflow:hidden;
+}
+
 .switch{
   display:flex; align-items:center; gap:9px;
   cursor:pointer;
