@@ -244,10 +244,14 @@ function renderKpis(team) {
   const complaintCls = complaintTotal === 0 ? "good" : (complaints.severe > 0 ? "crit" : "warn");
 
   const cards = [
-    { label: "Jami suhbatlar", val: total, sub: "barcha kanallar bo'yicha", icon: "chat", color: "blue" },
+    {
+      label: "Jami suhbatlar",
+      tip: "Tizimga tushgan barcha suhbatlar soni: Instagram kommentariyalari, Direct xabarlar va hikoyaga javoblar birgalikda. Bir mijozning ketma-ket yozgan xabarlari BITTA suhbat deb sanaladi.",
+      val: total, sub: "barcha kanallar bo'yicha", icon: "chat", color: "blue",
+    },
     {
       label: "Javob berilgan",
-      tip: "Kamida bitta javob berilgan suhbatlar soni (operator yoki AI tomonidan).",
+      tip: "Kamida bitta javob ketgan suhbatlar soni — javobni operator yozganmi yoki AI yozganmi, farqi yo'q. Hisob: jami suhbatlar minus javobsizlar.",
       val: answered,
       sub: total ? `jamining ${answeredPct}%` : "suhbat yo'q",
       cls: answeredPct >= 80 ? "good" : answeredPct >= 50 ? "warn" : "crit",
@@ -258,7 +262,7 @@ function renderKpis(team) {
       // Javobsiz suhbatlar — eng harakatga chorlovchi ko'rsatkich: bu raqam
       // o'sib borsa, demak jamoa murojaatlarga ulgurmayapti.
       label: "Javobsiz",
-      tip: "Hali birorta ham javob berilmagan suhbatlar soni. Bu raqam katta bo'lsa, murojaatlar e'tibordan chetda qolayotgan bo'ladi.",
+      tip: "Mijoz yozgan, lekin hali BIRORTA ham javob ketmagan suhbatlar. Yopilgan suhbatlar ham shu yerga kiradi, agar ularga javob yozilmagan bo'lsa. Bu raqam o'sib borsa — murojaatlar e'tibordan chetda qolayapti.",
       val: unanswered,
       sub: total ? `jamining ${unansweredPct}%` : "suhbat yo'q",
       cls: unansweredCls,
@@ -267,7 +271,7 @@ function renderKpis(team) {
     },
     {
       label: "Kech qolgan",
-      tip: `Hali javob berilmagan va ochilganiga ${team.sla_minutes} daqiqadan oshgan suhbatlar — hoziroq javob berish kerak.`,
+      tip: `HOZIR kutib turgan suhbatlar: javob berilmagan, yopilmagan va mijoz yozganiga ${team.sla_minutes} daqiqadan oshgan. Bu "jonli" raqam — javob yozilsa darhol kamayadi. Hoziroq javob berish kerak bo'lganlar shular.`,
       val: overdueNow,
       sub: overdueNow ? `SLA chegarasi ${team.sla_minutes} daq` : "kechikkan suhbat yo'q",
       cls: overdueCls,
@@ -276,7 +280,7 @@ function renderKpis(team) {
     },
     {
       label: "Shikoyatlar",
-      tip: "AI mijoz xabarlarini o'qib, norozilik bildirganlarini belgilaydi. Jiddiy (4-5 ball) shikoyatlar alohida hisoblanadi.",
+      tip: "AI har bir kelgan mijoz xabarini o'qib, norozilik bildirganini belgilaydi (oddiy savol — narx, yozilish, ish vaqti — shikoyat sanalmaydi). Har biriga 1-5 ball qo'yiladi; 4-5 ball \"jiddiy\" deb alohida sanaladi. Ro'yxati pastda.",
       val: complaintTotal,
       sub: complaintTotal
         ? `${complaints.severe || 0} ta jiddiy · ${complaints.unanswered || 0} ta javobsiz`
@@ -285,11 +289,24 @@ function renderKpis(team) {
       icon: "alert",
       color: complaintCls === "crit" ? "red" : complaintCls === "warn" ? "amber" : "green",
     },
-    { label: "O'rtacha FRT", tip: "FRT — First Response Time: mijoz yozgandan birinchi operator/AI javobigacha o'tgan o'rtacha vaqt.", val: fmtMinutes(team.avg_frt_minutes), sub: `${team.frt_sample || 0} ta suhbat bo'yicha`, icon: "clock", color: "blue" },
-    { label: "O'rtacha TTR", tip: "TTR — Time to Resolution: suhbat ochilgandan to butunlay yopilgunga qadar o'tgan o'rtacha vaqt.", val: fmtMinutes(team.avg_ttr_minutes), sub: `${team.ttr_sample || 0} ta yopilgan suhbat`, icon: "history", color: "blue" },
-    { label: "Yopilgan", val: closedPct + "%", sub: `${closed} ta suhbat`, icon: "check", color: "green" },
+    {
+      label: "O'rtacha FRT",
+      tip: "Mijoz yozgandan BIRINCHI javob ketgunga qadar o'tgan o'rtacha vaqt. Faqat javob berilgan suhbatlar hisobga olinadi — javobsizlar bu o'rtachaga kirmaydi. (FRT — First Response Time)",
+      val: fmtMinutes(team.avg_frt_minutes), sub: `${team.frt_sample || 0} ta suhbat bo'yicha`, icon: "clock", color: "blue",
+    },
+    {
+      label: "O'rtacha TTR",
+      tip: "Suhbat boshlangandan to operator uni \"Yopish\" tugmasi bilan yakunlagunga qadar o'tgan o'rtacha vaqt. Faqat YOPILGAN suhbatlar hisobga olinadi. (TTR — Time to Resolution)",
+      val: fmtMinutes(team.avg_ttr_minutes), sub: `${team.ttr_sample || 0} ta yopilgan suhbat`, icon: "history", color: "blue",
+    },
+    {
+      label: "Yopilgan",
+      tip: "Operator \"Yopish\" tugmasini bosib yakunlagan suhbatlar ulushi. Hisob: yopilgan suhbatlar / jami suhbatlar. Suhbat avtomatik yopilmaydi — faqat operator yopadi.",
+      val: closedPct + "%", sub: `${closed} ta suhbat`, icon: "check", color: "green",
+    },
     {
       label: "SLA bajarilishi",
+      tip: `Javob berilgan suhbatlarning qanchasiga belgilangan ${team.sla_minutes} daqiqa ichida ulgurilgan. Hisob: vaqtida javob berilganlar / jami javob berilganlar. Chegarani pastdagi "SLA sozlamasi" bo'limidan o'zgartirasiz.`,
       val: slaPct === null ? "—" : slaPct + "%",
       sub: `${team.sla_sample || 0} ta suhbat · chegara ${team.sla_minutes} daq`,
       cls: slaCls,
@@ -309,7 +326,7 @@ function renderKpis(team) {
     : `Yomon · ${Math.round(q)}`;
   cards.push({
     label: "Javoblar ohangi",
-    tip: "AI har bir javobni muloyimlik va to'liqlik bo'yicha 100 ballik shkalada baholaydi. 75+ yaxshi, 50-75 o'rtacha, 50 dan past yomon.",
+    tip: "Mijozga ketgan HAR BIR javobni (operator yozganini ham, AI yozganini ham) alohida AI o'qib chiqadi va ikki narsani baholaydi: muloyimlik va savolga to'liq javob berilganmi. Shundan 100 ballik o'rtacha chiqadi: 75+ yaxshi, 50-75 o'rtacha, 50 dan past yomon. Shubhali javoblar bayroq bilan belgilanadi.",
     val: qLabel,
     sub: team.ai_quality_sample
       ? `${team.ai_quality_sample} ta javob · ${team.ai_flagged_total || 0} ta ogohlantirish`
@@ -451,6 +468,14 @@ document.addEventListener("click", (e) => {
     pop.textContent = info.dataset.tip;
     pop.dataset.owner = info.dataset.tip;
     info.appendChild(pop);
+    // Jadvalning o'ng chekkasidagi ustunlarda izoh oynasi ekrandan chiqib
+    // ketardi — shuning uchun joylashtirgandan keyin o'lchab, kerak bo'lsa
+    // o'ng tomonga tekislanadi.
+    const r = pop.getBoundingClientRect();
+    if (r.right > window.innerWidth - 8) {
+      pop.style.left = "auto";
+      pop.style.right = "0";
+    }
     e.stopPropagation();
   }
 });

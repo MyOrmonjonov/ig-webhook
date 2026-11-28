@@ -83,7 +83,7 @@
   <section class="panel" id="complaintsPanel" hidden>
     <div class="panel-head">
       <div>
-        <h2>Norozi mijozlar</h2>
+        <h2>Norozi mijozlar <span class="klabel-info" data-tip="AI har bir kelgan mijoz xabarini o'qib chiqadi va norozilik bildirganini shu ro'yxatga qo'shadi. Oddiy savollar (narx, yozilish, ish vaqti) bu yerga tushmaydi. Eng yangisi yuqorida turadi, oxirgi 25 tasi ko'rsatiladi.">?</span></h2>
         <p class="panel-sub">AI mijoz xabarlarini o'qib, shikoyat qilganlarini belgilaydi — kim, qachon, nimadan norozi</p>
       </div>
       <span class="pill crit" id="complaintsCount"></span>
@@ -92,12 +92,12 @@
       <table>
         <thead>
           <tr>
-            <th>Mijoz</th>
-            <th>Shikoyat</th>
-            <th>Turkum</th>
-            <th>Jiddiylik</th>
-            <th>Holat</th>
-            <th>Qachon</th>
+            <th>Mijoz <span class="klabel-info" data-tip="Instagram'dagi ismi yoki foydalanuvchi nomi. Ustiga bossangiz, o'sha suhbat Inbox'da ochiladi.">?</span></th>
+            <th>Shikoyat <span class="klabel-info" data-tip="Mijozning aynan o'z so'zlari. Uzun bo'lsa uch qatordan keyin kesiladi — to'liq matnni suhbatni ochib ko'rasiz.">?</span></th>
+            <th>Turkum <span class="klabel-info" data-tip="AI shikoyatni mavzu bo'yicha ajratadi: kutish vaqti, xizmat sifati, narx, shifokor munosabati, natija kechikishi va boshqalar.">?</span></th>
+            <th>Jiddiylik <span class="klabel-info" data-tip="AI qo'ygan 1-5 ball. Yengil (1-2) — kichik norozilik. O'rta (3) — jiddiy e'tiroz. Jiddiy / Juda jiddiy (4-5) — mijoz juda g'azablangan yoki shikoyat/sud bilan qo'rqityapti. Bunday holatlarga birinchi navbatda javob berish kerak.">?</span></th>
+            <th>Holat <span class="klabel-info" data-tip="Shu shikoyatga javob berilganmi yo'qmi. \"Javobsiz\" — mijoz norozi bo'lib yozgan, lekin hali hech kim javob bermagan.">?</span></th>
+            <th>Qachon <span class="klabel-info" data-tip="Mijoz shikoyatni yozgan vaqt. Yuqorida — qancha vaqt o'tgani, pastda — aniq sana va soat.">?</span></th>
           </tr>
         </thead>
         <tbody id="complaintRows"></tbody>
@@ -106,34 +106,34 @@
   </section>
 
   <section class="panel">
-    <h2>Suhbatlar dinamikasi</h2>
+    <h2>Suhbatlar dinamikasi <span class="klabel-info" data-tip="Har kuni nechta YANGI suhbat ochilgani. Suhbat ochilgan sana bo'yicha sanaladi (javob berilgan sana emas). So'nggi 14 kun ko'rsatiladi; ustun ustiga bossangiz aniq sana va soni chiqadi.">?</span></h2>
     <p class="panel-sub">So'nggi 14 kun — ustun ustiga borib batafsil ko'ring</p>
     <div id="volumeChart"></div>
   </section>
 
   <div class="panel-grid">
     <section class="panel">
-      <h2>Kanallar bo'yicha</h2>
+      <h2>Kanallar bo'yicha <span class="klabel-info" data-tip="Suhbatlar qaysi yo'l bilan kelgani: Komentariya — post ostiga yozilgan izoh; Direct xabar — shaxsiy yozishma; Hikoyaga javob — story'ga yozilgan javob. Foiz jami suhbatlardan hisoblanadi.">?</span></h2>
       <p class="panel-sub">Mijozlar qaysi yo'l orqali murojaat qiladi</p>
       <div id="channelChart"></div>
     </section>
 
     <section class="panel">
-      <h2>Holat bo'yicha taqsimot</h2>
+      <h2>Holat bo'yicha taqsimot <span class="klabel-info" data-tip="Yangi — mijoz yozgan, javob kutyapti. Javob berildi — javob ketgan, lekin hali yopilmagan. Yopilgan — operator yakunlagan. Har bir suhbat shu uchtadan faqat bittasida bo'ladi.">?</span></h2>
       <p class="panel-sub">Suhbatlar hozirgi holati</p>
       <div class="status-bars" id="statusBars"></div>
     </section>
   </div>
 
   <section class="panel">
-    <h2>Soatlik yuklanish</h2>
+    <h2>Soatlik yuklanish <span class="klabel-info" data-tip="Mijoz xabarlari kun davomida qaysi soatlarda ko'proq kelgani (Toshkent vaqti bo'yicha). Barcha vaqt davomidagi xabarlar sanaladi, faqat mijoz yozganlari — operator javoblari kirmaydi. Operator smenasini shu bo'yicha rejalashtirasiz.">?</span></h2>
     <p class="panel-sub">Mijozlar qaysi soatlarda ko'proq yozadi (Toshkent vaqti) — operator smenasini rejalashtirish uchun</p>
     <div id="hourlyChart"></div>
   </section>
 
   <section class="panel">
     <div class="panel-head">
-      <h2>SLA sozlamasi</h2>
+      <h2>SLA sozlamasi <span class="klabel-info" data-tip="SLA — mijozga javob berish uchun belgilangan vaqt chegarasi. Shu yerda o'zgartirsangiz, yuqoridagi \"Kech qolgan\" va \"SLA bajarilishi\" ko'rsatkichlari shu yangi chegaraga qarab qayta hisoblanadi.">?</span></h2>
     </div>
     <form class="sla-form" id="slaForm">
       <label for="slaInput">Birinchi javob shu vaqt ichida berilishi kerak:</label>
@@ -145,17 +145,17 @@
   </section>
 
   <section class="panel">
-    <h2>Operatorlar samaradorligi</h2>
+    <h2>Operatorlar samaradorligi <span class="klabel-info" data-tip="Har bir operator (va AI) alohida: qancha javob yozgani, qancha suhbatda qatnashgani, qanchalik tez javob bergani va javoblari qanday baholangani. Yuqoridagi akkaunt tanlagichiga qarab filtrlanadi.">?</span></h2>
     <div class="tablewrap">
       <table>
         <thead>
           <tr>
-            <th>Operator</th>
-            <th>Javoblar soni</th>
-            <th>Nechta suhbatga javob berdi</th>
-            <th>Birinchi bo'lib javob bergan</th>
-            <th>O'rtacha javob tezligi</th>
-            <th>Javob ohangi</th>
+            <th>Operator <span class="klabel-info" data-tip="Javobni kim yozgani. \"AI yordamchisi\" — bot avtomatik yozgan javoblar, qolganlari jonli operatorlar.">?</span></th>
+            <th>Javoblar soni <span class="klabel-info" data-tip="Jami nechta xabar yozgani. Bitta suhbatda bir necha marta yozsa, har biri alohida sanaladi.">?</span></th>
+            <th>Nechta suhbatga javob berdi <span class="klabel-info" data-tip="Nechta HAR XIL suhbatda qatnashgani. Bitta suhbatda 5 marta yozsa ham, bu yerda 1 deb sanaladi.">?</span></th>
+            <th>Birinchi bo'lib javob bergan <span class="klabel-info" data-tip="Nechta suhbatda mijozga BIRINCHI bo'lib aynan shu operator javob bergani. Javob tezligi shu asosda hisoblanadi.">?</span></th>
+            <th>O'rtacha javob tezligi <span class="klabel-info" data-tip="Mijoz yozgandan to shu operator birinchi javobini yozgunga qadar o'tgan o'rtacha vaqt. Faqat o'zi birinchi javob bergan suhbatlar hisobga olinadi.">?</span></th>
+            <th>Javob ohangi <span class="klabel-info" data-tip="AI shu operatorning javoblarini muloyimlik va to'liqlik bo'yicha baholab, o'rtacha ball chiqaradi: 75+ Yaxshi, 50-75 O'rtacha, 50 dan past Yomon. Yonidagi ⚑ belgisi — qo'pollik yoki noto'g'ri ma'lumot shubhasi bo'lgan javoblar soni.">?</span></th>
           </tr>
         </thead>
         <tbody id="operatorRows"></tbody>
