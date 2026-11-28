@@ -59,19 +59,24 @@ function wireAiForm() {
   });
 }
 
+// Akkaunt tanlagich sidebar'da UMUMIY — Inbox, Bilim bazasi va shu sahifada bitta
+// xil elementga ("accountSelect") va bitta xil localStorage kalitiga ("inbox_account")
+// tayanadi, shuning uchun qayerda tanlasangiz ham hammasi o'sha akkauntga qarab ishlaydi.
 async function wireAccountSelect() {
-  const select = document.getElementById("aiAccountSelect");
+  const select = document.getElementById("accountSelect");
   const accounts = await api("/accounts");
+  // AI sozlamalari har doim ANIQ bitta akkauntga tegishli — "Barcha akkauntlar"
+  // degan umumiy variant bu yerda ma'nosiz, shuning uchun qo'shilmaydi.
   select.innerHTML = accounts.map((a) => `<option value="${a.id}">${escapeHtml(a.label)}</option>`).join("");
 
   let saved = "";
-  try { saved = localStorage.getItem("ai_account") || ""; } catch (_) { /* yo'q */ }
+  try { saved = localStorage.getItem("inbox_account") || ""; } catch (_) { /* yo'q */ }
   currentAccount = (saved && accounts.some((a) => String(a.id) === saved)) ? saved : String(accounts[0]?.id || "");
   select.value = currentAccount;
 
   select.addEventListener("change", async () => {
     currentAccount = select.value;
-    try { localStorage.setItem("ai_account", currentAccount); } catch (_) { /* yo'q */ }
+    try { localStorage.setItem("inbox_account", currentAccount); } catch (_) { /* yo'q */ }
     await loadAiSettings();
   });
 }
