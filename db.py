@@ -348,11 +348,17 @@ def _words_match(name_words, text_words) -> bool:
     """Aniq so'z mos kelsa — True. Mos kelmasa, kichik yozuv xatolarini ham
     (masalan "Kariolog" o'rniga "Kardiolog") kechiradigan yumshoq (fuzzy)
     taqqoslash qo'llaniladi — bu hali ham FAQAT bizning o'z nomlarimiz bilan
-    taqqoslanadi, shuning uchun yangi fakt o'ylab topish xavfi yo'q."""
+    taqqoslanadi, shuning uchun yangi fakt o'ylab topish xavfi yo'q.
+
+    Chegara 0.8 emas, 0.85 — 0.8'da "Munojat" (bir shifokor ismi) oddiy
+    "murojaat" so'ziga mos kelib, mijozning "kimga murojaat qilsam bo'ladi"
+    degan umuman boshqa savoliga shu shifokorni chiqarib yuborgan edi
+    (ratio aynan 0.8). Haqiqiy yozuv xatolari (kariolog/kardiolog — 0.94,
+    nevralog/nevrolog — 0.875) 0.85'dan yuqori qoladi."""
     if any(w in text_words for w in name_words):
         return True
     for nw in name_words:
-        if difflib.get_close_matches(nw, text_words, n=1, cutoff=0.8):
+        if difflib.get_close_matches(nw, text_words, n=1, cutoff=0.85):
             return True
     return False
 
