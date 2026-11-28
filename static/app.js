@@ -36,15 +36,6 @@ const el = {
   globalToast: document.getElementById("globalToast"),
   searchInput: document.getElementById("searchInput"),
   accountSelect: document.getElementById("accountSelect"),
-  aiSettingsBtn: document.getElementById("aiSettingsBtn"),
-  aiModalBackdrop: document.getElementById("aiModalBackdrop"),
-  aiAccountSelect: document.getElementById("aiAccountSelect"),
-  aiEnabledToggle: document.getElementById("aiEnabledToggle"),
-  aiGreeting: document.getElementById("aiGreeting"),
-  aiFallback: document.getElementById("aiFallback"),
-  aiPriceUnknown: document.getElementById("aiPriceUnknown"),
-  aiModalClose: document.getElementById("aiModalClose"),
-  aiModalSave: document.getElementById("aiModalSave"),
 };
 
 let toastTimer = null;
@@ -478,77 +469,6 @@ if (el.syncBtn) {
     } finally {
       el.syncBtn.disabled = false;
       el.syncBtn.textContent = "Tarixni sinxronlash";
-    }
-  });
-}
-
-async function loadAiSettingsForAccount(accountId) {
-  if (!accountId) return;
-  try {
-    const d = await api(`/settings/ai?account=${accountId}`);
-    el.aiEnabledToggle.checked = !!d.enabled;
-    el.aiGreeting.value = d.greeting_reply || "";
-    el.aiFallback.value = d.fallback_reply || "";
-    el.aiPriceUnknown.value = d.price_unknown_reply || "";
-  } catch (err) {
-    showGlobalToast("AI sozlamalarini yuklab bo'lmadi: " + err.message, true);
-  }
-}
-
-if (el.aiSettingsBtn) {
-  el.aiSettingsBtn.addEventListener("click", async () => {
-    try {
-      const accounts = await api("/accounts");
-      if (!accounts.length) {
-        showGlobalToast("Hech qanday akkaunt topilmadi.", true);
-        return;
-      }
-      el.aiAccountSelect.innerHTML = accounts.map((a) => `<option value="${a.id}">${escapeHtml(a.label)}</option>`).join("");
-      const current = state.accountFilter && accounts.some((a) => String(a.id) === state.accountFilter)
-        ? state.accountFilter
-        : String(accounts[0].id);
-      el.aiAccountSelect.value = current;
-      await loadAiSettingsForAccount(current);
-      el.aiModalBackdrop.hidden = false;
-    } catch (err) {
-      showGlobalToast("Akkauntlar ro'yxatini yuklab bo'lmadi.", true);
-    }
-  });
-
-  el.aiAccountSelect.addEventListener("change", () => {
-    loadAiSettingsForAccount(el.aiAccountSelect.value);
-  });
-
-  el.aiModalClose.addEventListener("click", () => { el.aiModalBackdrop.hidden = true; });
-  el.aiModalBackdrop.addEventListener("click", (e) => {
-    if (e.target === el.aiModalBackdrop) el.aiModalBackdrop.hidden = true;
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !el.aiModalBackdrop.hidden) el.aiModalBackdrop.hidden = true;
-  });
-
-  el.aiModalSave.addEventListener("click", async () => {
-    const accountId = Number(el.aiAccountSelect.value);
-    if (!accountId) return;
-    el.aiModalSave.disabled = true;
-    try {
-      await api("/settings/ai", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          account: accountId,
-          enabled: el.aiEnabledToggle.checked,
-          greeting_reply: el.aiGreeting.value,
-          fallback_reply: el.aiFallback.value,
-          price_unknown_reply: el.aiPriceUnknown.value,
-        }),
-      });
-      showGlobalToast("AI sozlamalari saqlandi.");
-      el.aiModalBackdrop.hidden = true;
-    } catch (err) {
-      showGlobalToast("Saqlashda xatolik: " + err.message, true);
-    } finally {
-      el.aiModalSave.disabled = false;
     }
   });
 }

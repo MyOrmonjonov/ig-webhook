@@ -31,17 +31,17 @@
         Inbox
       </a>
       {% if role == 'admin' %}
-      <a class="side-link" href="/stats">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
-        Statistika
+      <a class="side-link" href="/kb">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        Bilim bazasi
       </a>
       <a class="side-link" href="/users">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         Operatorlar
       </a>
-      <a class="side-link" href="/kb">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-        Bilim bazasi
+      <a class="side-link" href="/stats">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+        Statistika
       </a>
       {% endif %}
     </nav>
@@ -50,10 +50,6 @@
       <button class="btn-ghost" id="syncBtn">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
         Tarixni sinxronlash
-      </button>
-      <button class="btn-ghost" id="aiSettingsBtn">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="m12 3-1.9 4.9L5 9l4.9 1.9L12 16l1.9-5.1L19 9l-5.1-2.1Z"/></svg>
-        AI sozlamalari
       </button>
       {% endif %}
       <div class="user-row">
@@ -161,39 +157,6 @@
 
   </div>
 </div>
-
-{% if role == 'admin' %}
-<div class="modal-backdrop" id="aiModalBackdrop" hidden>
-  <div class="modal ai-modal">
-    <h3>AI sozlamalari</h3>
-    <p>Akkaunt tanlang, AI avtojavobni yoqing/o'chiring va matnlarni tahrirlang.</p>
-    <label class="ai-field">
-      Akkaunt
-      <select id="aiAccountSelect"></select>
-    </label>
-    <label class="ai-field ai-toggle-row">
-      <span>AI avtojavob yoqilgan</span>
-      <input type="checkbox" id="aiEnabledToggle">
-    </label>
-    <label class="ai-field">
-      Salomlashish matni
-      <textarea id="aiGreeting" rows="2"></textarea>
-    </label>
-    <label class="ai-field">
-      Javob topilmasa (operatorga yo'naltirish) matni
-      <textarea id="aiFallback" rows="2"></textarea>
-    </label>
-    <label class="ai-field">
-      Narx noma'lum bo'lsa matni (<code>{xizmat}</code> — xizmat nomi avtomatik qo'yiladi)
-      <textarea id="aiPriceUnknown" rows="2"></textarea>
-    </label>
-    <div class="ai-modal-actions">
-      <button type="button" class="btn-ghost" id="aiModalClose">Yopish</button>
-      <button type="button" id="aiModalSave">Saqlash</button>
-    </div>
-  </div>
-</div>
-{% endif %}
 
 <script src="/static/theme.js"></script>
 <script src="/static/app.js"></script>

@@ -1,4 +1,8 @@
-.kb-account-switch{ margin-left:auto; }
+.page-head{ flex-wrap:wrap; }
+.kb-account-switch{ margin:0 0 0 auto; flex-shrink:0; }
+@media (max-width: 720px){
+  .kb-account-switch{ margin-left:0; width:100%; order:3; }
+}
 
 .kb-tabs{
   display:flex;
