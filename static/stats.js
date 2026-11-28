@@ -18,21 +18,7 @@ function fmtMinutes(min) {
 let accountFilter = "";
 try { accountFilter = localStorage.getItem("inbox_account") || ""; } catch (_) { /* yo'q */ }
 
-let aiPanelAccountId = null;
 let allAccounts = [];
-
-function updateAiPanelAccount() {
-  // AI panel (yoqish/o'chirish + jadvallar) HAMISHA bitta sidebardagi
-  // akkaunt-tanlagichga ergashadi — ikkita mustaqil tanlagich bo'lishi
-  // chalkashlikka olib kelgan edi (biri boshqasiga ta'sir qilmasdi).
-  const fallback = allAccounts[0];
-  const chosen = allAccounts.find((a) => String(a.id) === accountFilter) || fallback;
-  aiPanelAccountId = chosen ? chosen.id : null;
-  const badge = document.getElementById("aiPanelAccountBadge");
-  if (badge) badge.textContent = chosen ? `· ${chosen.label}` : "";
-  aiSettingsLoadedOnce = false;
-  loadAiSettings();
-}
 
 async function loadAccounts() {
   try {
@@ -52,10 +38,7 @@ async function loadAccounts() {
       accountFilter = e.target.value;
       try { localStorage.setItem("inbox_account", accountFilter); } catch (_) { /* yo'q */ }
       load();
-      updateAiPanelAccount();
     });
-
-    updateAiPanelAccount();
   } catch (_) { /* akkauntlar kelmasa jim o'tiladi */ }
 }
 
@@ -74,180 +57,6 @@ async function load() {
     document.getElementById("slaInput").value = data.team.sla_minutes;
   }
 }
-
-let aiSettingsLoadedOnce = false;
-
-async function loadAiSettings() {
-  if (aiSettingsLoadedOnce || !aiPanelAccountId) return;
-  const res = await fetch(`/settings/ai?account=${aiPanelAccountId}`);
-  const data = await res.json();
-  document.getElementById("aiEnabledToggle").checked = data.enabled;
-  document.getElementById("aiEnabledLabel").textContent = data.enabled ? "Yoqilgan" : "O'chirilgan";
-  document.getElementById("greetingReply").value = data.greeting_reply || "";
-  document.getElementById("fallbackReply").value = data.fallback_reply || "";
-  document.getElementById("priceUnknownReply").value = data.price_unknown_reply || "";
-  aiSettingsLoadedOnce = true;
-  loadKbFacts();
-  loadKbServices();
-  loadKbDoctors();
-}
-
-// Umumiy jadval-muharrir: kb_facts, kb_services, kb_doctors — barchasi bir xil
-// "qatorlarni yukla / chiz / saqla / o'chir" naqshiga ega, shuning uchun bitta
-// qayta ishlatiladigan funksiya orqali quriladi.
-function makeKbTable(config) {
-  let rows = [];
-
-  async function load() {
-    if (!aiPanelAccountId) return;
-    const res = await fetch(`${config.endpoint}?account=${aiPanelAccountId}`);
-    rows = await res.json();
-    render();
-  }
-
-  function render() {
-    const tbody = document.getElementById(config.tbodyId);
-    tbody.innerHTML = rows.map((r, i) => `
-      <tr data-idx="${i}">
-        ${config.fields.map((f) => `<td><input type="text" data-key="${f.key}" value="${escapeAttr(r[f.key])}" placeholder="${f.placeholder}"></td>`).join("")}
-        <td class="kbf-actions">
-          <button type="button" class="kbf-save" title="Saqlash">✓</button>
-          <button type="button" class="kbf-delete" title="O'chirish">✕</button>
-        </td>
-      </tr>
-    `).join("");
-
-    tbody.querySelectorAll(".kbf-save").forEach((btn) => {
-      btn.addEventListener("click", async (e) => {
-        const tr = e.target.closest("tr");
-        const idx = Number(tr.dataset.idx);
-        const data = {};
-        let valid = true;
-        config.fields.forEach((f) => {
-          const v = tr.querySelector(`[data-key="${f.key}"]`).value.trim();
-          if (f.required !== false && !v) valid = false;
-          data[f.key] = v;
-        });
-        if (!valid) { showGlobalToast("Majburiy maydonlarni to'ldiring.", true); return; }
-        const row = rows[idx];
-        const path = row.id ? `${config.endpoint}/${row.id}` : config.endpoint;
-        data.account = aiPanelAccountId;
-        const res = await fetch(path, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
-        });
-        if (res.ok) { showGlobalToast("Saqlandi ✓"); load(); } else { showGlobalToast("Saqlashda xatolik.", true); }
-      });
-    });
-
-    tbody.querySelectorAll(".kbf-delete").forEach((btn) => {
-      btn.addEventListener("click", async (e) => {
-        const tr = e.target.closest("tr");
-        const idx = Number(tr.dataset.idx);
-        const row = rows[idx];
-        if (!row.id) { rows.splice(idx, 1); render(); return; }
-        await fetch(`${config.endpoint}/${row.id}/delete`, { method: "POST" });
-        load();
-      });
-    });
-  }
-
-  function addRow() {
-    const blank = {};
-    config.fields.forEach((f) => { blank[f.key] = ""; });
-    rows.push(blank);
-    render();
-  }
-
-  document.getElementById(config.addBtnId).addEventListener("click", addRow);
-  return { load };
-}
-
-const kbFactsTable = makeKbTable({
-  endpoint: "/settings/kb-facts",
-  tbodyId: "kbFactsRows",
-  addBtnId: "addKbFactBtn",
-  fields: [
-    { key: "label", placeholder: "masalan: Ish vaqti" },
-    { key: "keywords", placeholder: "ish vaqti, qachon ochiq" },
-    { key: "answer", placeholder: "24/7 ishlaymiz" },
-  ],
-});
-const kbServicesTable = makeKbTable({
-  endpoint: "/settings/kb-services",
-  tbodyId: "kbServicesRows",
-  addBtnId: "addKbServiceBtn",
-  fields: [
-    { key: "name", placeholder: "masalan: Kardiolog konsultatsiyasi" },
-    { key: "price", placeholder: "300 000 so'm" },
-    { key: "keywords", placeholder: "yurak, yurak doktori, kardiolog", required: false },
-    { key: "description", placeholder: "qo'shimcha izoh (ixtiyoriy)", required: false },
-  ],
-});
-const kbDoctorsTable = makeKbTable({
-  endpoint: "/settings/kb-doctors",
-  tbodyId: "kbDoctorsRows",
-  addBtnId: "addKbDoctorBtn",
-  fields: [
-    { key: "full_name", placeholder: "Ism Familiya" },
-    { key: "schedule", placeholder: "Dush-Juma, 09:00-17:00" },
-    { key: "keywords", placeholder: "nevrolog, asab shifokori", required: false },
-  ],
-});
-
-function loadKbFacts() { kbFactsTable.load(); }
-function loadKbServices() { kbServicesTable.load(); }
-function loadKbDoctors() { kbDoctorsTable.load(); }
-
-function showGlobalToast(message, isError) {
-  let el = document.getElementById("kbToast");
-  if (!el) {
-    el = document.createElement("div");
-    el.id = "kbToast";
-    el.className = "toast toast-global";
-    document.body.appendChild(el);
-  }
-  el.textContent = message;
-  el.className = "toast toast-global" + (isError ? " error" : "");
-  el.hidden = false;
-  clearTimeout(el._timer);
-  el._timer = setTimeout(() => { el.hidden = true; }, 3000);
-}
-
-function escapeAttr(s) {
-  return (s || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-}
-
-document.getElementById("saveRepliesBtn").addEventListener("click", async () => {
-  const greeting_reply = document.getElementById("greetingReply").value.trim();
-  const fallback_reply = document.getElementById("fallbackReply").value.trim();
-  const price_unknown_reply = document.getElementById("priceUnknownReply").value.trim();
-  if (!greeting_reply || !fallback_reply || !price_unknown_reply) {
-    showGlobalToast("Ikkala matn ham to'ldirilishi kerak.", true);
-    return;
-  }
-  const res = await fetch("/settings/ai", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ account: aiPanelAccountId, greeting_reply, fallback_reply, price_unknown_reply }),
-  });
-  if (!res.ok) { showGlobalToast("Saqlashda xatolik.", true); return; }
-  const saved = document.getElementById("repliesSaved");
-  saved.hidden = false;
-  setTimeout(() => { saved.hidden = true; }, 2500);
-});
-
-document.getElementById("aiEnabledToggle").addEventListener("change", async (e) => {
-  const enabled = e.target.checked;
-  document.getElementById("aiEnabledLabel").textContent = enabled ? "Yoqilgan" : "O'chirilgan";
-  await fetch("/settings/ai", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled, account: aiPanelAccountId }),
-  });
-  showGlobalToast(enabled ? "AI avtojavob yoqildi" : "AI avtojavob o'chirildi");
-});
 
 const WEEKDAY_SHORT = ["Yak", "Dush", "Sesh", "Chor", "Pay", "Jum", "Shan"];
 

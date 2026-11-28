@@ -73,29 +73,75 @@
     </button>
     <div>
       <h1>AI sozlamalari</h1>
-      <p>Har bir akkaunt uchun AI avtojavobni yoqish/o'chirish va standart matnlarni shu yerdan boshqarasiz.</p>
+      <p>Har bir akkaunt uchun AI avtojavobni yoqish/o'chirish va standart matnlarni shu yerdan boshqarasiz. Bilim bazasi (faktlar/xizmatlar/shifokorlar) alohida sahifada.</p>
     </div>
   </div>
 
-  <section class="panel">
-    <label class="ai-field ai-toggle-row">
-      <span>AI avtojavob yoqilgan</span>
-      <input type="checkbox" id="aiEnabledToggle">
-    </label>
-    <label class="ai-field">
-      Salomlashish matni
-      <textarea id="aiGreeting" rows="2"></textarea>
-    </label>
-    <label class="ai-field">
-      Javob topilmasa (operatorga yo'naltirish) matni
-      <textarea id="aiFallback" rows="2"></textarea>
-    </label>
-    <label class="ai-field">
-      Narx noma'lum bo'lsa matni (<code>{xizmat}</code> — xizmat nomi avtomatik qo'yiladi)
-      <textarea id="aiPriceUnknown" rows="2"></textarea>
-    </label>
-    <div class="ai-modal-actions">
-      <button type="button" id="aiSaveBtn">Saqlash</button>
+  <section class="panel ai-panel">
+    <div class="ai-panel-head">
+      <div class="ai-panel-title">
+        <div class="kpi-icon blue">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 4.9L5 9l4.9 1.9L12 16l1.9-5.1L19 9l-5.1-2.1Z"/><path d="M5 17.5 4.2 19 2.5 19.8 4.2 20.6 5 22.5l.8-1.9 1.7-.8-1.7-.8Z"/></svg>
+        </div>
+        <div>
+          <h2>AI avtomatik javob <span class="ai-panel-account-badge" id="aiPanelAccountBadge"></span></h2>
+          <p class="panel-sub">
+            Yangi mijoz xabari kelganda AI avval Bilim bazasidagi (faktlar, xizmatlar, shifokorlar) ma'lumotdan
+            javob qidiradi. Topilmasa, xabarga tegmaydi va operatorga qoldiradi.
+          </p>
+        </div>
+      </div>
+      <div class="ai-status">
+        <span class="ai-status-label">Holati</span>
+        <label class="switch">
+          <span id="aiEnabledLabel">O'chirilgan</span>
+          <input type="checkbox" id="aiEnabledToggle">
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </label>
+      </div>
+    </div>
+
+    <div class="ai-steps">
+      <div class="ai-step">
+        <span class="ai-step-num blue">1</span>
+        <div><b>Mijoz yozadi</b><p>Yangi mijoz xabari tizimga keladi.</p></div>
+      </div>
+      <div class="ai-step">
+        <span class="ai-step-num blue">2</span>
+        <div><b>Bilim bazasidan qidiradi</b><p>AI javobni faqat tuzilgan ma'lumotlardan topadi.</p></div>
+      </div>
+      <div class="ai-step">
+        <span class="ai-step-num amber">3</span>
+        <div><b>Topilmasa: operatorga</b><p>Xabar javobsiz qoladi va operatorga uzatiladi.</p></div>
+      </div>
+    </div>
+
+    <div class="ai-protection-banner">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1Z"/><path d="m9 12 2 2 4-4"/></svg>
+      <span><b>Himoya:</b> mijoz xabari ichidagi hech qanday "ko'rsatma"ga AI ergashmaydi. Xabar faqat savol sifatida tahlil qilinadi.</span>
+    </div>
+
+    <div class="kb-head">
+      <label class="kb-label">Doimiy javob matnlari</label>
+      <span class="kb-hint">Bu matnlar jadvallarga bog'liq emas — telefon raqami o'zgarsa shu yerdan yangilang</span>
+    </div>
+    <div class="reply-fields">
+      <label class="reply-field">
+        <span>Salomlashishga javob</span>
+        <textarea id="greetingReply" rows="2"></textarea>
+      </label>
+      <label class="reply-field">
+        <span>Javob topilmaganda</span>
+        <textarea id="fallbackReply" rows="3"></textarea>
+      </label>
+      <label class="reply-field reply-field-wide">
+        <span>Xizmat bor, lekin narxi kiritilmagan — <code>{xizmat}</code> o'rniga xizmat nomi qo'yiladi</span>
+        <textarea id="priceUnknownReply" rows="2"></textarea>
+      </label>
+    </div>
+    <div class="ai-settings-actions">
+      <span class="sla-saved" id="repliesSaved" hidden>Saqlandi ✓</span>
+      <button type="button" id="saveRepliesBtn">Saqlash</button>
     </div>
     <div class="form-error" id="aiFormError" hidden></div>
   </section>
