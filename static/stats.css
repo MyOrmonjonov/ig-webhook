@@ -72,9 +72,15 @@
   display:flex;
   align-items:center;
   gap:5px;
-  white-space:nowrap;      /* yorliq ikki qatorga bo'linib ketmasin */
+}
+/* Qisqartirish FAQAT matnga tegishli bo'lishi kerak — butun qatorga
+   overflow:hidden qo'yilsa, "?" tugmasidan pastga chiqadigan izoh oynasi
+   ham shu bilan birga kesilib, umuman ko'rinmay qolardi. */
+.kpi-card .klabel-text{
+  white-space:nowrap;
   overflow:hidden;
   text-overflow:ellipsis;
+  min-width:0;
 }
 .klabel-info{
   position:relative;

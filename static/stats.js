@@ -373,7 +373,7 @@ function renderKpis(team) {
     <div class="kpi-card">
       <div class="kpi-icon ${c.color}">${ICONS[c.icon]}</div>
       <div class="kpi-body">
-        <div class="klabel">${c.label}${c.tip ? `<span class="klabel-info" data-tip="${c.tip.replace(/"/g, "&quot;")}">?</span>` : ""}</div>
+        <div class="klabel"><span class="klabel-text">${c.label}</span>${c.tip ? `<span class="klabel-info" data-tip="${c.tip.replace(/"/g, "&quot;")}">?</span>` : ""}</div>
         <div class="kval ${c.cls || ""}">${c.val}</div>
         <div class="ksub">${c.sub}</div>
       </div>
