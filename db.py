@@ -370,13 +370,20 @@ def _stem_match(kw_word: str, text_words) -> bool:
     mos kelmaydi. Shuning uchun so'zlarning boshi (o'zagi) solishtiriladi.
     Qisqa so'zlar (3 harfdan kam o'zak) tasodifan mos kelib qolmasligi uchun
     ular to'liq tengligi talab qilinadi.
+
+    O'zak uzunligi SO'Z UZUNLIGIGA moslashtiriladi (kamida 4 harf, lekin
+    uzun so'zlar uchun ko'proq). Qattiq 4 harf yetarli emas edi: "telefon"
+    (7 harf) so'zining o'zagi ham "tele" bo'lib chiqib, butunlay boshqa
+    so'z "telegram" bilan tasodifan mos kelib qolgan edi — ikkisi ham
+    "tele" bilan boshlanadi, lekin bir-biriga aloqasi yo'q.
     """
     if kw_word in text_words:
         return True
     if len(kw_word) < 4:
         return False
-    stem = kw_word[:4]
-    return any(len(tw) >= 4 and tw.startswith(stem) for tw in text_words)
+    stem_len = max(4, round(len(kw_word) * 0.7))
+    stem = kw_word[:stem_len]
+    return any(len(tw) >= stem_len and tw.startswith(stem) for tw in text_words)
 
 
 # Kundalik so'zlar. Bular xizmat yoki shifokor nomi ichida uchrashi mumkin,
@@ -411,6 +418,25 @@ def _name_words(name: str) -> list:
     return [w.strip(".,!?\"'()") for w in _norm(name).split()]
 
 
+def _fuzzy_close(a: str, b: str, cutoff: float) -> bool:
+    """Ikki so'z "imlo xatosi" darajasida yaqinmi?
+
+    Oddiy difflib nisbati O'ZBEKCHA QO'SHIMCHALARNI imlo xatosi bilan
+    adashtirib yuboradi: "yunusov"/"yunusova" (ayol-erkak ismi farqi),
+    "mamatov"/"mamatova", "jarroh"/"jarrohi", "umurtqa"/"umurtqasi",
+    "moddasi"/"moddasiz" — bularning hammasi 0.85-0.93 nisbatga ega,
+    lekin BUTUNLAY BOSHQA odam/tushunchani bildiradi, imlo xatosi emas.
+    Bitta so'z ikkinchisining boshidan boshlanib, oxiriga faqat qisqa
+    qo'shimcha qo'shilgan bo'lsa (prefiks munosabati) — bu qo'shimcha
+    farqi, imlo xatosi emas, shuning uchun mos deb hisoblanmaydi.
+    """
+    if a == b:
+        return True
+    if len(a) >= 4 and len(b) >= 4 and (a.startswith(b) or b.startswith(a)):
+        return False
+    return difflib.SequenceMatcher(None, a, b).ratio() >= cutoff
+
+
 def _words_match(name_words, text_words, min_len: int = 5) -> bool:
     """Nom so'zlari mijoz matnida uchraydimi — tasodifiy mos kelishdan himoyalangan.
 
@@ -423,7 +449,9 @@ def _words_match(name_words, text_words, min_len: int = 5) -> bool:
       1) kundalik so'zlar (_GENERIC_WORDS) va juda qisqa so'zlar tashlanadi;
       2) BITTA so'z bo'yicha mos kelish uchun imlo deyarli aniq bo'lishi kerak
          (0.92) — "kariolog"/"kardiolog" (0.94) o'tadi, "murojat"/"munojat"
-         (0.857) o'tmaydi;
+         (0.857) o'tmaydi — VA bu tekshiruv faqat HAQIQATDA bitta aniqlovchi
+         so'z qolganda ishlaydi (boshqa aniqlovchi so'zlar borligida bittasi
+         tasodifan mos kelib qolishi yetarli emas);
       3) IKKI va undan ortiq so'z mos kelsa, imlo erkinroq (0.85) — chunki
          ikkita so'zning bir vaqtda tasodifan mos kelishi deyarli imkonsiz.
 
@@ -438,20 +466,21 @@ def _words_match(name_words, text_words, min_len: int = 5) -> bool:
     if exact >= 2:
         return True
 
-    close = 0
-    for nw in candidates:
-        if nw in text_words:
-            close += 1
-        elif difflib.get_close_matches(nw, text_words, n=1, cutoff=0.85):
-            close += 1
+    def is_close(nw):
+        return nw in text_words or any(_fuzzy_close(nw, tw, 0.85) for tw in text_words)
+
+    close = sum(1 for nw in candidates if is_close(nw))
     if close >= 2:
         return True
 
-    # Bitta so'z qolganda — faqat aniq yoki deyarli aniq yozilgan bo'lsa.
+    # Bitta so'z qolganda — faqat aniq yoki deyarli aniq yozilgan bo'lsa,
+    # VA faqat haqiqatan bitta aniqlovchi so'z bo'lsa (boshqalari bor-yo'qligi
+    # muhim emas degani emas — ular hisobga olinmay qolib ketmasligi kerak).
     if exact == 1:
         return True
-    for nw in candidates:
-        if difflib.get_close_matches(nw, text_words, n=1, cutoff=0.92):
+    if len(candidates) == 1:
+        nw = candidates[0]
+        if any(_fuzzy_close(nw, tw, 0.92) for tw in text_words):
             return True
     return False
 
