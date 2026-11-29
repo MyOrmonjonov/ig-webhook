@@ -1145,24 +1145,20 @@ def get_conversation(conversation_id: int):
     return row
 
 
-def has_human_reply(conversation_id: int, ai_name: str = "AI yordamchisi") -> bool:
-    """Shu suhbatda JONLI, ISMI MA'LUM operator (AI emas) javob yozganmi.
+def has_operator_replied_since(conversation_id: int, after_message_id: int, ai_name: str = "AI yordamchisi") -> bool:
+    """Shu suhbatda, KO'RSATILGAN mijoz xabaridan KEYIN jonli operator (AI
+    emas) javob yozganmi.
 
-    True bo'lsa — suhbatni operator o'z zimmasiga olgan, AI boshqa
-    aralashmasligi kerak: aks holda mijozga ikkita turli javob ketadi.
-
-    operator_name BO'SH (NULL) bo'lgan yozuvlar HISOBGA OLINMAYDI — bular
-    "Tarixni sinxronlash" orqali Instagram'dan tortib olingan eski xabarlar,
-    u yerda kim javob bergani umuman saqlanmaydi (sync_dms/sync_comments
-    operator_name o'rnatmaydi). Avval bo'sh nomni ham "kimdir operator
-    javob bergan" deb hisoblab, 37 ta eski suhbatda AI'ni butunlay
-    bloklab qo'ygan edi — garchi aslida hech kim ularga hozir javob
-    bermayotgan bo'lsa ham."""
+    Bu butun suhbat tarixiga emas, aynan BIR xabarga tegishli: operator
+    ilgari boshqa xabarga javob yozgan bo'lishi mumkin, lekin bu yangi
+    xabarga ham albatta u javob beradi degani emas. Shuning uchun AI har
+    bir xabarni mustaqil baholaydi — operator shu aniq xabardan keyin
+    ulgurmasa, AI javob beradi."""
     conn = get_conn()
     row = conn.execute(
-        "SELECT 1 FROM messages WHERE conversation_id=? AND sender_type='operator' "
+        "SELECT 1 FROM messages WHERE conversation_id=? AND id>? AND sender_type='operator' "
         "AND operator_name IS NOT NULL AND operator_name != '' AND operator_name != ? LIMIT 1",
-        (conversation_id, ai_name),
+        (conversation_id, after_message_id, ai_name),
     ).fetchone()
     conn.close()
     return row is not None

@@ -178,7 +178,7 @@ def store_incoming(channel: str, customer_ig_id: str, text: str, raw_id: str | N
     message_id = db.add_message(conversation_id, "customer", text, raw_id)
     ensure_customer_cached(customer_ig_id, account["access_token"])
     log.info("[IN] %s | %s | conv=%s | %s: %s", account["label"], channel, conversation_id, customer_ig_id, text)
-    threading.Thread(target=try_ai_auto_reply, args=(conversation_id, text), daemon=True).start()
+    threading.Thread(target=try_ai_auto_reply, args=(conversation_id, text, message_id), daemon=True).start()
     # Shikoyat tahlili ALOHIDA oqimda — javob berish bilan bog'liq emas, sekin
     # ishlasa yoki xato bersa ham mijozga javob kechikmasligi kerak.
     threading.Thread(target=run_customer_classification, args=(message_id, text), daemon=True).start()
@@ -509,7 +509,7 @@ def is_greeting_only(text: str) -> bool:
     return normalized in GREETINGS
 
 
-def try_ai_auto_reply(conversation_id: int, customer_text: str):
+def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message_id: int):
     """Mijozga yuboriladigan javobni tanlaydi.
 
     MUHIM: bu yo'lda LLM UMUMAN ishlatilmaydi. Javob yo admin to'ldirgan
@@ -536,27 +536,23 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str):
         # yoqilgan bo'lishi boshqasiga ta'sir qilmaydi.
         return
 
-    # QOIDA 1 — "operator egalladi": suhbatda jonli operator allaqachon javob
-    # yozgan bo'lsa, AI umuman aralashmaydi. Aks holda mijoz bitta savolga
-    # ikkita turli javob oladi va operator aytgan gapni AI buzib qo'yishi mumkin.
-    if db.has_human_reply(conversation_id, AI_BOT_NAME):
-        log.info("[AI-AUTO] conv=%s: operator egallagan, AI aralashmadi", conversation_id)
-        return
-
-    # QOIDA 2 — "imkon berish": operator AYNI SHU DAQIQADA javob yozayotgan
-    # bo'lishi mumkin. Shuning uchun AI biroz kutadi va kutgandan keyin
-    # qaytadan tekshiradi — shu orada operator javob bergan bo'lsa, jim turadi.
+    # QOIDA — HAR BIR xabar mustaqil tekshiriladi, doimiy "operator oldi"
+    # degan holat yo'q: operator ilgari boshqa xabarga javob yozgan bo'lishi
+    # mumkin, lekin bu AYNI shu yangi xabarga ham javob yozadi degani emas.
+    # AI biroz kutadi (operatorga ulgurish imkoni) va keyin ANIQ shu xabardan
+    # KEYIN operator javob yozganmi — shuni tekshiradi, butun suhbat tarixini
+    # emas. Shu tufayli har bir xabarda bir xil, bashorat qilsa bo'ladigan
+    # tartib ishlaydi: operator 1 daqiqada ulgurmasa, AI javob beradi.
     delay = db.get_ai_delay_seconds()
     if delay > 0:
         time.sleep(delay)
-        if db.has_human_reply(conversation_id, AI_BOT_NAME):
-            log.info("[AI-AUTO] conv=%s: kutish vaqtida operator javob berdi, AI aralashmadi", conversation_id)
-            return
-        # Kutish paytida suhbat yopilgan bo'lishi ham mumkin.
-        fresh = db.get_conversation(conversation_id)
-        if fresh and fresh["status"] == "closed":
-            log.info("[AI-AUTO] conv=%s: kutish vaqtida suhbat yopildi, AI aralashmadi", conversation_id)
-            return
+    if db.has_operator_replied_since(conversation_id, customer_message_id, AI_BOT_NAME):
+        log.info("[AI-AUTO] conv=%s: operator shu xabarga ulgurdi, AI aralashmadi", conversation_id)
+        return
+    fresh = db.get_conversation(conversation_id)
+    if fresh and fresh["status"] == "closed":
+        log.info("[AI-AUTO] conv=%s: kutish vaqtida suhbat yopildi, AI aralashmadi", conversation_id)
+        return
 
     fact_match = db.match_kb_fact(customer_text, account["id"])
     service_match = db.match_kb_service(customer_text, account["id"])
