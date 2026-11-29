@@ -569,15 +569,21 @@ def match_kb_doctor(text: str, ig_account_id: int):
     normalized = _norm(text)
 
     # Ism "Familiya Ism — Mutaxassislik (Filial)" ko'rinishida saqlanadi.
-    # "Kardiolog" yoki "Hospital" kabi so'zlar BITTA shifokorni emas, balki
-    # o'nlab shifokorni ANIQLAYDI — shuning uchun mijoz shunchaki "kardiolog"
-    # deb yozsa, oldin match_kb_service rad etgan bo'lsa ham (chunki bu so'z
-    # bir nechta xizmatda bor), bu yerda RO'YXATDAGI BIRINCHI kardiolog
-    # tasodifan "aniq javob" sifatida qaytib ketardi. match_kb_service'dagi
-    # kabi — bir nechta shifokorda umumiy so'z aniqlovchi hisoblanmaydi.
+    # Avtomatik moslashtirish FAQAT em-dashdan OLDINGI, haqiqiy ISM-FAMILIYA
+    # bo'yicha ishlaydi — mutaxassislik/filial so'zi orqali emas. Sabab: bitta
+    # mutaxassislikda bitta shifokor bo'lsa ham ("Gastroenterolog narxi
+    # qancha?"), mijoz aslida NARX so'ragan, shifokorning jadvalini emas —
+    # mutaxassislik so'zi orqali "yagona" shifokorga avtomatik bog'lab
+    # qo'yish noto'g'ri javob (narx o'rniga ish jadvali) berib yuborardi.
+    # Mutaxassislik bo'yicha ataylab moslashtirish kerak bo'lsa, admin buni
+    # shu shifokorning "keywords" maydoniga qo'lda yozib qo'yishi mumkin.
+    def _real_name_words(full_name: str) -> list:
+        before_dash = full_name.split("—", 1)[0]
+        return _name_words(before_dash)
+
     word_counts = {}
     for d in doctors:
-        for w in set(_name_words(d["full_name"])):
+        for w in set(_real_name_words(d["full_name"])):
             if _is_identifying(w, 3):
                 word_counts[w] = word_counts.get(w, 0) + 1
 
@@ -587,7 +593,7 @@ def match_kb_doctor(text: str, ig_account_id: int):
             if kw and kw in normalized:
                 return doctor
         name_words = [
-            w for w in _name_words(doctor["full_name"])
+            w for w in _real_name_words(doctor["full_name"])
             if _is_identifying(w, 3) and word_counts.get(w, 0) == 1
         ]
         if name_words and _words_match(name_words, text_words):
