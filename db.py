@@ -401,6 +401,16 @@ def _is_identifying(word: str, min_len: int) -> bool:
     return len(word) >= min_len and word not in _GENERIC_WORDS
 
 
+def _name_words(name: str) -> list:
+    """Xizmat/shifokor nomini so'zlarga ajratadi, tinish belgilarini kesib
+    tashlab (vergul, qavs). Bo'lmasa, "Kardiolog, UZI shifokori" degan
+    yozuvdagi "kardiolog," (vergul yopishgan) boshqa joydagi vergulsiz
+    "kardiolog" so'zidan BOSHQA token deb hisoblanib, soni noto'g'ri
+    sanaladi — natijada umumiy (noyob bo'lmagan) so'z "yagona" deb xato
+    aniqlanib qoladi."""
+    return [w.strip(".,!?\"'()") for w in _norm(name).split()]
+
+
 def _words_match(name_words, text_words, min_len: int = 5) -> bool:
     """Nom so'zlari mijoz matnida uchraydimi — tasodifiy mos kelishdan himoyalangan.
 
@@ -461,7 +471,7 @@ def match_kb_service(text: str, ig_account_id: int):
     # Shuning uchun faqat bitta xizmatda uchraydigan so'zlar hisobga olinadi.
     word_counts = {}
     for s in services:
-        for w in set(_norm(s["name"]).split()):
+        for w in set(_name_words(s["name"])):
             if _is_identifying(w, 4):
                 word_counts[w] = word_counts.get(w, 0) + 1
 
@@ -476,7 +486,7 @@ def match_kb_service(text: str, ig_account_id: int):
         # 2) Sinonim topilmasa, xizmat nomining AJRATUVCHI so'zlari bo'yicha
         #    (imlo xatolarini kechirib) qidiriladi.
         name_words = [
-            w for w in _norm(service["name"]).split()
+            w for w in _name_words(service["name"])
             if _is_identifying(w, 4) and word_counts.get(w, 0) == 1
         ]
         if name_words and _words_match(name_words, text_words, min_len=4):
@@ -528,12 +538,29 @@ def match_kb_doctor(text: str, ig_account_id: int):
     ).fetchall()
     conn.close()
     normalized = _norm(text)
+
+    # Ism "Familiya Ism — Mutaxassislik (Filial)" ko'rinishida saqlanadi.
+    # "Kardiolog" yoki "Hospital" kabi so'zlar BITTA shifokorni emas, balki
+    # o'nlab shifokorni ANIQLAYDI — shuning uchun mijoz shunchaki "kardiolog"
+    # deb yozsa, oldin match_kb_service rad etgan bo'lsa ham (chunki bu so'z
+    # bir nechta xizmatda bor), bu yerda RO'YXATDAGI BIRINCHI kardiolog
+    # tasodifan "aniq javob" sifatida qaytib ketardi. match_kb_service'dagi
+    # kabi — bir nechta shifokorda umumiy so'z aniqlovchi hisoblanmaydi.
+    word_counts = {}
+    for d in doctors:
+        for w in set(_name_words(d["full_name"])):
+            if _is_identifying(w, 3):
+                word_counts[w] = word_counts.get(w, 0) + 1
+
     for doctor in doctors:
         for kw in (doctor["keywords"] or "").split(","):
             kw = _norm(kw.strip())
             if kw and kw in normalized:
                 return doctor
-        name_words = [w for w in _norm(doctor["full_name"]).split() if len(w) >= 3]
+        name_words = [
+            w for w in _name_words(doctor["full_name"])
+            if _is_identifying(w, 3) and word_counts.get(w, 0) == 1
+        ]
         if name_words and _words_match(name_words, text_words):
             return doctor
     return None
