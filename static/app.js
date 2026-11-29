@@ -8,6 +8,18 @@ const state = {
   conversations: [],
   activeId: null,
   activeMessages: [],
+  // Statistika sahifasidagi KPI kartasidan ("Javobsiz", "Kech qolgan" va h.k.)
+  // kelganda ishlaydigan filtr — oddiy status-tab'lardan FARQLI, chunki u
+  // aynan KPI'dagi RAQAM bilan bir xil ta'rifdan foydalanadi (first_response_at,
+  // SLA), status ustuniga emas (ular ba'zan bir xil emas, masalan javobsiz
+  // holda yopilgan suhbat).
+  kpiView: null,
+};
+
+const KPI_VIEW_LABEL = {
+  answered: "Javob berilgan suhbatlar",
+  unanswered: "Javobsiz suhbatlar",
+  overdue: "Kech qolgan suhbatlar (SLA muddati o'tgan)",
 };
 
 const el = {
@@ -108,7 +120,11 @@ async function api(path, options) {
 async function refreshList() {
   try {
     const params = new URLSearchParams();
-    if (state.filter) params.set("status", state.filter);
+    // kpiView aktiv bo'lsa, status bo'yicha SERVERDA filtrlanmaydi — chunki
+    // kpiView bir nechta status qiymatini qamrab olishi mumkin (masalan
+    // "javobsiz" javob berilmay yopilgan suhbatni ham o'z ichiga oladi).
+    // Filtrlash renderList() ichida, mijoz tomonida bo'ladi.
+    if (state.filter && !state.kpiView) params.set("status", state.filter);
     if (state.accountFilter) params.set("account", state.accountFilter);
     const qs = params.toString() ? `?${params.toString()}` : "";
     const rows = await api(`/conversations${qs}`);
@@ -155,10 +171,18 @@ function matchesSearch(c, q) {
   return hay.includes(q);
 }
 
+function matchesKpiView(c) {
+  if (!state.kpiView) return true;
+  if (state.kpiView === "answered") return !!c.first_response_at;
+  if (state.kpiView === "unanswered") return !c.first_response_at;
+  if (state.kpiView === "overdue") return isOverdue(c);
+  return true;
+}
+
 function renderList() {
   const q = state.searchQuery.trim().toLowerCase();
 
-  if (state.channelFilter === "comment" && !state.selectedPostRef && !q) {
+  if (state.channelFilter === "comment" && !state.selectedPostRef && !q && !state.kpiView) {
     renderPostGrid();
     return;
   }
@@ -167,6 +191,7 @@ function renderList() {
     ? state.conversations.filter((c) => c.channel === state.channelFilter)
     : state.conversations;
 
+  if (state.kpiView) rows = rows.filter(matchesKpiView);
   if (q) rows = rows.filter((c) => matchesSearch(c, q));
 
   let backHtml = "";
@@ -174,10 +199,15 @@ function renderList() {
     rows = rows.filter((c) => c.post_ref === state.selectedPostRef);
     backHtml = `<div class="post-back" id="postBack">← Barcha postlar</div>`;
   }
+  if (state.kpiView) {
+    backHtml += `<div class="kpi-view-banner">Statistikadan: <b>${KPI_VIEW_LABEL[state.kpiView] || state.kpiView}</b>` +
+      `<button type="button" id="kpiViewClear">✕ Filtrni tozalash</button></div>`;
+  }
 
   if (!rows.length) {
     el.list.innerHTML = backHtml + `<div class="empty-hint">Bu bo'limda suhbat yo'q</div>`;
     attachBackHandler();
+    attachKpiViewClearHandler();
     return;
   }
   el.list.innerHTML = backHtml + rows.map((c) => `
@@ -203,6 +233,29 @@ function renderList() {
     node.addEventListener("click", () => openConversation(Number(node.dataset.id)));
   });
   attachBackHandler();
+  attachKpiViewClearHandler();
+}
+
+function attachKpiViewClearHandler() {
+  const btn = document.getElementById("kpiViewClear");
+  if (btn) btn.addEventListener("click", () => { state.kpiView = null; refreshList(); });
+}
+
+function applyKpiViewFromUrl() {
+  const view = new URLSearchParams(location.search).get("view");
+  if (!view) return;
+  if (view === "all") {
+    state.filter = "";
+    state.kpiView = null;
+  } else if (view === "closed") {
+    state.filter = "closed";
+    state.kpiView = null;
+  } else if (view === "answered" || view === "unanswered" || view === "overdue") {
+    state.kpiView = view;
+  } else {
+    return;
+  }
+  [...el.tabs.children].forEach((t) => t.classList.toggle("active", !state.kpiView && t.dataset.filter === state.filter));
 }
 
 function attachBackHandler() {
@@ -411,6 +464,7 @@ el.tabs.addEventListener("click", (e) => {
   const btn = e.target.closest(".tab");
   if (!btn) return;
   state.filter = btn.dataset.filter;
+  state.kpiView = null;
   [...el.tabs.children].forEach((t) => t.classList.toggle("active", t === btn));
   saveFilters();
   refreshList();
@@ -511,6 +565,7 @@ el.searchInput.addEventListener("input", (e) => {
 });
 
 restoreFilters();
+applyKpiViewFromUrl();
 fetch("/settings/sla").then((r) => r.json()).then((d) => { state.slaMinutes = d.sla_minutes; renderList(); }).catch(() => {});
 loadAccounts().then(() => refreshList().then(restoreActiveConversation));
 setInterval(refreshList, 4000);

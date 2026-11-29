@@ -510,6 +510,30 @@ img.avatar{ object-fit:cover; background:var(--neutral-soft); }
 }
 .post-back:hover{ background:var(--surface-2); }
 
+.kpi-view-banner{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:10px 16px;
+  font-size:0.78rem;
+  color:var(--ink-muted);
+  background:var(--accent-soft);
+  border-bottom:1px solid var(--border);
+}
+.kpi-view-banner b{ color:var(--ink); font-weight:600; }
+.kpi-view-banner button{
+  border:none;
+  background:none;
+  color:var(--accent-ink);
+  font-size:0.76rem;
+  font-weight:500;
+  cursor:pointer;
+  padding:2px 4px;
+  flex-shrink:0;
+}
+.kpi-view-banner button:hover{ text-decoration:underline; }
+
 .post-thumb{
   width:22px; height:22px;
   border-radius:5px;

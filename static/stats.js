@@ -281,6 +281,7 @@ function renderKpis(team) {
       label: "Jami suhbatlar",
       tip: "Tizimga tushgan barcha suhbatlar soni: Instagram kommentariyalari, Direct xabarlar va hikoyaga javoblar birgalikda. Bir mijozning ketma-ket yozgan xabarlari BITTA suhbat deb sanaladi.",
       val: total, sub: "barcha kanallar bo'yicha", icon: "chat", color: "blue",
+      href: "/?view=all",
     },
     {
       label: "Javob berilgan",
@@ -290,6 +291,7 @@ function renderKpis(team) {
       cls: answeredPct >= 80 ? "good" : answeredPct >= 50 ? "warn" : "crit",
       icon: "check",
       color: answeredPct >= 80 ? "green" : answeredPct >= 50 ? "amber" : "red",
+      href: "/?view=answered",
     },
     {
       // Javobsiz suhbatlar — eng harakatga chorlovchi ko'rsatkich: bu raqam
@@ -301,6 +303,7 @@ function renderKpis(team) {
       cls: unansweredCls,
       icon: "alert",
       color: unansweredCls === "crit" ? "red" : unansweredCls === "warn" ? "amber" : "green",
+      href: "/?view=unanswered",
     },
     {
       label: "Kech qolgan",
@@ -310,6 +313,7 @@ function renderKpis(team) {
       cls: overdueCls,
       icon: "clock",
       color: overdueCls === "crit" ? "red" : overdueCls === "warn" ? "amber" : "green",
+      href: "/?view=overdue",
     },
     {
       label: "Shikoyatlar",
@@ -321,21 +325,25 @@ function renderKpis(team) {
       cls: complaintCls,
       icon: "alert",
       color: complaintCls === "crit" ? "red" : complaintCls === "warn" ? "amber" : "green",
+      scrollTo: "#complaintsPanel",
     },
     {
       label: "O'rtacha FRT",
       tip: "Mijoz yozgandan BIRINCHI javob ketgunga qadar o'tgan o'rtacha vaqt. Faqat javob berilgan suhbatlar hisobga olinadi — javobsizlar bu o'rtachaga kirmaydi. (FRT — First Response Time)",
       val: fmtMinutes(team.avg_frt_minutes), sub: `${team.frt_sample || 0} ta suhbat bo'yicha`, icon: "clock", color: "blue",
+      href: "/?view=answered",
     },
     {
       label: "O'rtacha TTR",
       tip: "Suhbat boshlangandan to operator uni \"Yopish\" tugmasi bilan yakunlagunga qadar o'tgan o'rtacha vaqt. Faqat YOPILGAN suhbatlar hisobga olinadi. (TTR — Time to Resolution)",
       val: fmtMinutes(team.avg_ttr_minutes), sub: `${team.ttr_sample || 0} ta yopilgan suhbat`, icon: "history", color: "blue",
+      href: "/?view=closed",
     },
     {
       label: "Yopilgan",
       tip: "Operator \"Yopish\" tugmasini bosib yakunlagan suhbatlar ulushi. Hisob: yopilgan suhbatlar / jami suhbatlar. Suhbat avtomatik yopilmaydi — faqat operator yopadi.",
       val: closedPct + "%", sub: `${closed} ta suhbat`, icon: "check", color: "green",
+      href: "/?view=closed",
     },
     {
       label: "SLA bajarilishi",
@@ -345,6 +353,7 @@ function renderKpis(team) {
       cls: slaCls,
       icon: "alert",
       color: slaIconColor || "blue",
+      href: "/?view=answered",
     },
   ];
 
@@ -370,7 +379,7 @@ function renderKpis(team) {
   });
 
   document.getElementById("kpiRow").innerHTML = cards.map((c) => `
-    <div class="kpi-card">
+    <div class="kpi-card${(c.href || c.scrollTo) ? " clickable" : ""}">
       <div class="kpi-icon ${c.color}">${ICONS[c.icon]}</div>
       <div class="kpi-body">
         <div class="klabel"><span class="klabel-text">${c.label}</span>${c.tip ? `<span class="klabel-info" data-tip="${c.tip.replace(/"/g, "&quot;")}">?</span>` : ""}</div>
@@ -379,6 +388,22 @@ function renderKpis(team) {
       </div>
     </div>
   `).join("");
+
+  // Kartaning o'zini bossa — tegishli ro'yxatga o'tadi (Inbox'da filtrlangan
+  // holda) yoki shu sahifadagi tegishli jadvalga pastga tushadi. "?" tugmasi
+  // bosilganda esa FAQAT izoh ochiladi, navigatsiya bo'lmasligi kerak.
+  [...document.getElementById("kpiRow").children].forEach((node, i) => {
+    const c = cards[i];
+    if (!c.href && !c.scrollTo) return;
+    node.addEventListener("click", (e) => {
+      if (e.target.closest(".klabel-info")) return;
+      if (c.href) {
+        location.href = c.href;
+      } else if (c.scrollTo) {
+        document.querySelector(c.scrollTo)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  });
 }
 
 function renderStatusBars(byStatus) {
