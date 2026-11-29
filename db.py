@@ -1146,15 +1146,22 @@ def get_conversation(conversation_id: int):
 
 
 def has_human_reply(conversation_id: int, ai_name: str = "AI yordamchisi") -> bool:
-    """Shu suhbatda JONLI operator (AI emas) javob yozganmi.
+    """Shu suhbatda JONLI, ISMI MA'LUM operator (AI emas) javob yozganmi.
 
     True bo'lsa — suhbatni operator o'z zimmasiga olgan, AI boshqa
     aralashmasligi kerak: aks holda mijozga ikkita turli javob ketadi.
-    """
+
+    operator_name BO'SH (NULL) bo'lgan yozuvlar HISOBGA OLINMAYDI — bular
+    "Tarixni sinxronlash" orqali Instagram'dan tortib olingan eski xabarlar,
+    u yerda kim javob bergani umuman saqlanmaydi (sync_dms/sync_comments
+    operator_name o'rnatmaydi). Avval bo'sh nomni ham "kimdir operator
+    javob bergan" deb hisoblab, 37 ta eski suhbatda AI'ni butunlay
+    bloklab qo'ygan edi — garchi aslida hech kim ularga hozir javob
+    bermayotgan bo'lsa ham."""
     conn = get_conn()
     row = conn.execute(
         "SELECT 1 FROM messages WHERE conversation_id=? AND sender_type='operator' "
-        "AND COALESCE(operator_name,'') != ? LIMIT 1",
+        "AND operator_name IS NOT NULL AND operator_name != '' AND operator_name != ? LIMIT 1",
         (conversation_id, ai_name),
     ).fetchone()
     conn.close()
