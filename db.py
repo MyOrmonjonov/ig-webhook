@@ -1,5 +1,6 @@
 import difflib
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -429,8 +430,19 @@ def _name_words(name: str) -> list:
     yozuvdagi "kardiolog," (vergul yopishgan) boshqa joydagi vergulsiz
     "kardiolog" so'zidan BOSHQA token deb hisoblanib, soni noto'g'ri
     sanaladi — natijada umumiy (noyob bo'lmagan) so'z "yagona" deb xato
-    aniqlanib qoladi."""
-    return [w.strip(".,!?\"'()") for w in _norm(name).split()]
+    aniqlanib qoladi.
+
+    QAVS ICHIDAGI matn butunlay tashlab yuboriladi. Masalan "Konsultatsiya
+    — Birlamchi konsultatsiya (terapevt, kardiolog, ..., travmatolog, ...)"
+    degan XIZMAT nomida qavs ichidagi har bir mutaxassislik so'zi faqat
+    "shu yerda ham bor" degan izoh, ASL nom emas. "travmatolog" so'zi
+    tasodifan boshqa hech bir xizmat nomida uchramasa (noyob bo'lib
+    qolsa), "Travmatolog bormi?" (bor-yo'qligini so'ragan, NARX emas)
+    degan savol ham shu umumiy konsultatsiya-narxi xizmatiga mos kelib,
+    noto'g'ri (narx) javob berib yuborgan edi. Qavsni butunlay tashlab
+    yuborish bu xato sinfini tag-tugi bilan yo'q qiladi."""
+    without_parens = re.sub(r"\([^)]*\)", " ", name)
+    return [w.strip(".,!?\"'()") for w in _norm(without_parens).split()]
 
 
 def _fuzzy_close(a: str, b: str, cutoff: float) -> bool:
