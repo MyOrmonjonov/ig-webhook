@@ -333,11 +333,22 @@ def graph_get(path: str, access_token: str, **params):
 
 
 def ensure_customer_cached(ig_id: str, access_token: str):
-    if not ig_id or db.get_customer(ig_id):
+    if not ig_id:
         return
+    existing = db.get_customer(ig_id)
+    if existing:
+        if existing["profile_pic"] is None:
+            return  # oldin ANIQ topilmagan (masalan #230 consent) — qayta urinmaymiz
+        if not _is_stale(existing["fetched_at"], _CDN_REFRESH_HOURS):
+            return  # hali yetarlicha yangi — rasm havolasi hali eskirmagan
     try:
         data = graph_get(ig_id, access_token, fields="name,username,profile_pic")
     except requests.HTTPError as e:
+        if existing:
+            # Avval topilgan mijoz — vaqtincha yangilay olmadik, lekin eski
+            # (balki hali ishlayotgan) ism/rasmni o'chirib tashlamaymiz.
+            log.warning("[PROFILE] %s yangilanmadi (eski malumot qoladi): %s", ig_id, e)
+            return
         # Ko'pincha "(#230) User consent is required" — Meta ba'zi
         # mijozlarning profilini (ism/rasm) umuman berishdan bosh tortadi,
         # bu DOIMIY holat. Agar bu yerda hech narsa yozmasak, HAR safar
@@ -711,12 +722,12 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
     log.info("[AI-AUTO] conv=%s: %s", conversation_id, outcome)
 
 
-# Instagram'ning rasm havolalari (thumbnail_url) MUDDATLI — taxminan 4-5
-# kundan keyin eskirib, brauzerda ochilmay qoladi (CDN imzolangan havola).
-# Shuning uchun bir marta olib, ABADIY saqlab qo'yish ishlamaydi — rasm
-# shu muddatdan keyin "ko'rinmay" qoladi. 20 soatda bir yangilasak, hech
-# qachon eskiga chiqmaydi, lekin ortiqcha ko'p ham so'ralmaydi.
-_POST_THUMB_REFRESH_HOURS = 20
+# Instagram'ning rasm havolalari (post thumbnail_url HAM, mijoz profile_pic
+# HAM) MUDDATLI — taxminan 4-5 kundan keyin eskirib, brauzerda ochilmay
+# qoladi (CDN imzolangan havola). Shuning uchun bir marta olib, ABADIY
+# saqlab qo'yish ishlamaydi. 20 soatda bir yangilasak, hech qachon eskiga
+# chiqmaydi, lekin ortiqcha ko'p ham so'ralmaydi.
+_CDN_REFRESH_HOURS = 20
 
 
 def _is_stale(fetched_at: str | None, hours: int) -> bool:
@@ -736,7 +747,7 @@ def ensure_post_cached(media_id: str, access_token: str):
     if existing:
         if existing["thumbnail_url"] is None:
             return  # oldin ANIQ topilmagan (ochirilgan/muddati otgan story) — qayta urinmaymiz
-        if not _is_stale(existing["fetched_at"], _POST_THUMB_REFRESH_HOURS):
+        if not _is_stale(existing["fetched_at"], _CDN_REFRESH_HOURS):
             return  # hali yetarlicha yangi, qayta so'rash shart emas
     try:
         data = graph_get(media_id, access_token, fields="caption,media_type,media_url,thumbnail_url,permalink")
