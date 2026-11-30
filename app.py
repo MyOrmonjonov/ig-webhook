@@ -338,7 +338,16 @@ def ensure_customer_cached(ig_id: str, access_token: str):
     try:
         data = graph_get(ig_id, access_token, fields="name,username,profile_pic")
     except requests.HTTPError as e:
+        # Ko'pincha "(#230) User consent is required" — Meta ba'zi
+        # mijozlarning profilini (ism/rasm) umuman berishdan bosh tortadi,
+        # bu DOIMIY holat. Agar bu yerda hech narsa yozmasak, HAR safar
+        # (har sinxronlashda, har yangi xabarda) xuddi shu mijoz uchun
+        # qayta-qayta, abadiy muvaffaqiyatsiz so'rov ketaverardi — bu
+        # sinxronlashni juda sekinlashtirgan va Meta limitini behuda
+        # sarflagan edi. Shuning uchun muvaffaqiyatsiz bo'lsa ham mijozni
+        # (ism/rasmsiz) "tekshirilgan" deb belgilab qo'yamiz.
         log.warning("[PROFILE] %s olinmadi: %s", ig_id, e)
+        db.upsert_customer(ig_id, None, None, None)
         return
     db.upsert_customer(ig_id, data.get("username"), data.get("name"), data.get("profile_pic"))
 
@@ -708,8 +717,12 @@ def ensure_post_cached(media_id: str, access_token: str):
     try:
         data = graph_get(media_id, access_token, fields="caption,media_type,media_url,thumbnail_url,permalink")
     except requests.HTTPError as e:
-        # Story'lar 24 soatdan keyin API orqali olinmaydi — bu kutilgan holat.
+        # Story'lar 24 soatdan keyin API orqali olinmaydi — bu kutilgan,
+        # DOIMIY holat. Agar bu yerda hech narsa yozmasak, har sinxronlashda
+        # xuddi shu eski story/post uchun qayta-qayta, abadiy muvaffaqiyatsiz
+        # so'rov ketaverardi (profil muammosi bilan bir xil naqsh).
         log.warning("[POST] %s olinmadi: %s", media_id, e)
+        db.upsert_post(media_id, None, None, None)
         return
     thumb = data.get("thumbnail_url") or data.get("media_url")
     db.upsert_post(media_id, data.get("caption"), thumb, data.get("permalink"))
