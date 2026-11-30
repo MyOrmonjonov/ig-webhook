@@ -865,6 +865,33 @@ def list_conversations(status: str | None = None, ig_account_id: int | None = No
     return rows
 
 
+def list_open_comment_conversations(ig_account_id: int, post_ref: str):
+    """Shu postga tegishli, hali YOPILMAGAN komment-suhbatlar. Sinxronlashda
+    komment Instagramda yashirilgan/o'chirilgan bo'lsa, shu suhbatni
+    avtomatik yopish uchun ishlatiladi."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT * FROM conversations WHERE ig_account_id=? AND channel='comment' "
+        "AND post_ref=? AND status != 'closed'",
+        (ig_account_id, post_ref),
+    ).fetchall()
+    conn.close()
+    return rows
+
+
+def get_root_comment_raw_id(conversation_id: int) -> str | None:
+    """Suhbatning ASL (birinchi) mijoz kommentining Instagram'dagi ID'si —
+    komment hali ham mavjudligini (yashirilmagan/o'chirilmaganini)
+    tekshirish uchun ishlatiladi."""
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT raw_id FROM messages WHERE conversation_id=? AND sender_type='customer' ORDER BY id ASC LIMIT 1",
+        (conversation_id,),
+    ).fetchone()
+    conn.close()
+    return row["raw_id"] if row else None
+
+
 def set_status(conversation_id: int, status: str, closed_by: str | None = None):
     conn = get_conn()
     if status == "closed":

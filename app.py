@@ -780,6 +780,19 @@ def sync_comments(account, limit_posts: int = 25) -> int:
         except requests.HTTPError:
             continue
 
+        # Bu ro'yxat postdagi HOZIR mavjud kommentlarni beradi — Instagramda
+        # yashirilgan (hide) yoki o'chirilgan komment bu yerda endi chiqmaydi
+        # (lekin to'g'ridan-to'g'ri ID bo'yicha so'ralsa, hamon qaytarilishi
+        # mumkin — shuning uchun buni ALOHIDA so'rov bilan emas, aynan shu
+        # ro'yxat orqali aniqlaymiz, qo'shimcha API chaqiruvisiz). Bizda ochiq
+        # turgan, lekin bu ro'yxatda endi yo'q suhbatni avtomatik yopamiz.
+        current_ids = {c["id"] for c in comments}
+        for conv in db.list_open_comment_conversations(account["id"], media_id):
+            root_id = db.get_root_comment_raw_id(conv["id"])
+            if root_id and root_id not in current_ids:
+                db.set_status(conv["id"], "closed", closed_by="Tizim (komment Instagramda yashirilgan/o'chirilgan)")
+                db.set_ai_escalated(conv["id"], False)
+
         for c in comments:
             sender_id = (c.get("from") or {}).get("id", "unknown")
             if sender_id == account["ig_business_id"]:
