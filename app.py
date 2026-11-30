@@ -711,16 +711,45 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
     log.info("[AI-AUTO] conv=%s: %s", conversation_id, outcome)
 
 
+# Instagram'ning rasm havolalari (thumbnail_url) MUDDATLI — taxminan 4-5
+# kundan keyin eskirib, brauzerda ochilmay qoladi (CDN imzolangan havola).
+# Shuning uchun bir marta olib, ABADIY saqlab qo'yish ishlamaydi — rasm
+# shu muddatdan keyin "ko'rinmay" qoladi. 20 soatda bir yangilasak, hech
+# qachon eskiga chiqmaydi, lekin ortiqcha ko'p ham so'ralmaydi.
+_POST_THUMB_REFRESH_HOURS = 20
+
+
+def _is_stale(fetched_at: str | None, hours: int) -> bool:
+    if not fetched_at:
+        return True
+    try:
+        dt = datetime.strptime(fetched_at, "%Y-%m-%d %H:%M:%S")
+    except (ValueError, TypeError):
+        return True
+    return datetime.utcnow() - dt > timedelta(hours=hours)
+
+
 def ensure_post_cached(media_id: str, access_token: str):
-    if not media_id or db.get_post(media_id):
+    if not media_id:
         return
+    existing = db.get_post(media_id)
+    if existing:
+        if existing["thumbnail_url"] is None:
+            return  # oldin ANIQ topilmagan (ochirilgan/muddati otgan story) — qayta urinmaymiz
+        if not _is_stale(existing["fetched_at"], _POST_THUMB_REFRESH_HOURS):
+            return  # hali yetarlicha yangi, qayta so'rash shart emas
     try:
         data = graph_get(media_id, access_token, fields="caption,media_type,media_url,thumbnail_url,permalink")
     except requests.HTTPError as e:
+        if existing:
+            # Avval muvaffaqiyatli bo'lgan post — vaqtincha yangilay olmadik,
+            # lekin eski (balki hali ishlayotgan) havolani o'chirib tashlamaymiz.
+            log.warning("[POST] %s yangilanmadi (eski havola qoladi): %s", media_id, e)
+            return
         # Story'lar 24 soatdan keyin API orqali olinmaydi — bu kutilgan,
-        # DOIMIY holat. Agar bu yerda hech narsa yozmasak, har sinxronlashda
-        # xuddi shu eski story/post uchun qayta-qayta, abadiy muvaffaqiyatsiz
-        # so'rov ketaverardi (profil muammosi bilan bir xil naqsh).
+        # DOIMIY holat. Hech narsa yozmasak, har sinxronlashda xuddi shu
+        # eski story/post uchun qayta-qayta, abadiy muvaffaqiyatsiz so'rov
+        # ketaverardi (profil muammosi bilan bir xil naqsh).
         log.warning("[POST] %s olinmadi: %s", media_id, e)
         db.upsert_post(media_id, None, None, None)
         return
