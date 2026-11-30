@@ -170,6 +170,18 @@ def set_ai_delay_seconds(seconds: int):
     set_setting("ai_delay_seconds", str(max(0, int(seconds))))
 
 
+def get_sync_cutoff() -> str | None:
+    """Statistikani 'nol'dan boshlash uchun belgilangan sana-vaqt (UTC,
+    'YYYY-MM-DD HH:MM:SS'). Shundan OLDINGI komment/DM'lar sinxronlashda
+    qayta import qilinmaydi — aks holda "Tarixni sinxronlash" tugmasi
+    Instagram'dagi butun eski tarixni qaytadan tiklab qo'yaverardi."""
+    return get_setting("sync_cutoff_at")
+
+
+def set_sync_cutoff(ts: str | None):
+    set_setting("sync_cutoff_at", ts or "")
+
+
 def get_meta_blocked_until() -> str | None:
     """Instagram/Meta bizning ilovamizni vaqtincha bloklagan bo'lsa, qachongacha
     ekanini qaytaradi (UTC, 'YYYY-MM-DD HH:MM:SS'). Bloklanmagan bo'lsa None."""

@@ -783,6 +783,11 @@ def ensure_post_cached(media_id: str, access_token: str):
 def sync_comments(account, limit_posts: int = 25) -> int:
     imported = 0
     token = account["access_token"]
+    # Statistika "noldan" boshlangan bo'lsa (admin tozalagan bo'lsa), shu
+    # vaqtdan OLDINGI komment/javoblar qayta import qilinmaydi — aks holda
+    # "Tarixni sinxronlash" tugmasi Instagram'dagi butun eski tarixni
+    # qaytadan tiklab, tozalangan statistikani buzib qo'yaverardi.
+    cutoff = db.get_sync_cutoff()
     media = graph_get(
         f"{account['ig_business_id']}/media",
         token,
@@ -820,23 +825,29 @@ def sync_comments(account, limit_posts: int = 25) -> int:
             sender_id = (c.get("from") or {}).get("id", "unknown")
             if sender_id == account["ig_business_id"]:
                 continue  # bizning o'z kommentimiz/javobimiz — mijoz emas
+            c_ts = normalize_ts(c.get("timestamp"))
+            if cutoff and c_ts and c_ts < cutoff:
+                continue  # "noldan" oldingi tarix — qayta tiklanmaydi
             ensure_customer_cached(sender_id, token)
             if not db.message_exists(c["id"]):
                 conv = db.find_open_conversation("comment", sender_id, account["id"], media_id)
                 conv_id = conv["id"] if conv else db.create_conversation(
-                    "comment", sender_id, account["id"], media_id, created_at=normalize_ts(c.get("timestamp"))
+                    "comment", sender_id, account["id"], media_id, created_at=c_ts
                 )
-                db.add_message(conv_id, "customer", c.get("text", ""), c["id"], normalize_ts(c.get("timestamp")), touch_status=False)
+                db.add_message(conv_id, "customer", c.get("text", ""), c["id"], c_ts, touch_status=False)
                 imported += 1
 
             for r in c.get("replies", {}).get("data", []):
+                r_ts = normalize_ts(r.get("timestamp"))
+                if cutoff and r_ts and r_ts < cutoff:
+                    continue  # "noldan" oldingi tarix — qayta tiklanmaydi
                 if not db.message_exists(r["id"]):
                     conv = db.find_open_conversation("comment", sender_id, account["id"], media_id)
                     conv_id = conv["id"] if conv else db.create_conversation(
-                        "comment", sender_id, account["id"], media_id, created_at=normalize_ts(r.get("timestamp"))
+                        "comment", sender_id, account["id"], media_id, created_at=r_ts
                     )
                     sender_type = "operator" if (r.get("from") or {}).get("id") == account["ig_business_id"] else "customer"
-                    db.add_message(conv_id, sender_type, r.get("text", ""), r["id"], normalize_ts(r.get("timestamp")), touch_status=False)
+                    db.add_message(conv_id, sender_type, r.get("text", ""), r["id"], r_ts, touch_status=False)
                     imported += 1
                     if sender_type == "operator":
                         db.set_status(conv_id, "answered")
@@ -846,6 +857,7 @@ def sync_comments(account, limit_posts: int = 25) -> int:
 def sync_dms(account, limit_threads: int = 25) -> int:
     imported = 0
     token = account["access_token"]
+    cutoff = db.get_sync_cutoff()
     threads = graph_get(
         f"{account['ig_business_id']}/conversations",
         token,
@@ -871,12 +883,15 @@ def sync_dms(account, limit_threads: int = 25) -> int:
             text = m.get("message")
             if not text:
                 continue
+            m_ts = normalize_ts(m.get("created_time"))
+            if cutoff and m_ts and m_ts < cutoff:
+                continue  # "noldan" oldingi tarix — qayta tiklanmaydi
             conv = db.find_open_conversation("dm", customer_id, account["id"])
             conv_id = conv["id"] if conv else db.create_conversation(
-                "dm", customer_id, account["id"], created_at=normalize_ts(m.get("created_time"))
+                "dm", customer_id, account["id"], created_at=m_ts
             )
             sender_type = "operator" if (m.get("from") or {}).get("id") == account["ig_business_id"] else "customer"
-            db.add_message(conv_id, sender_type, text, m["id"], normalize_ts(m.get("created_time")), touch_status=False)
+            db.add_message(conv_id, sender_type, text, m["id"], m_ts, touch_status=False)
             imported += 1
             if sender_type == "operator":
                 db.set_status(conv_id, "answered")
