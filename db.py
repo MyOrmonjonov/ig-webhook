@@ -169,6 +169,16 @@ def set_ai_delay_seconds(seconds: int):
     set_setting("ai_delay_seconds", str(max(0, int(seconds))))
 
 
+def get_meta_blocked_until() -> str | None:
+    """Instagram/Meta bizning ilovamizni vaqtincha bloklagan bo'lsa, qachongacha
+    ekanini qaytaradi (UTC, 'YYYY-MM-DD HH:MM:SS'). Bloklanmagan bo'lsa None."""
+    return get_setting("meta_blocked_until")
+
+
+def set_meta_blocked_until(until: str | None):
+    set_setting("meta_blocked_until", until or "")
+
+
 def get_conn():
     # timeout — yozish uchun qulf band bo'lsa, darrov xato bermay kutadi.
     # Bu kerak, chunki AI javob/baholash fon oqimlari veb-so'rovlar bilan

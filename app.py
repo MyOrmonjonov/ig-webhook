@@ -6,7 +6,7 @@ import os
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from functools import wraps
 
 # Windows konsoli ba'zan emoji/unicode belgilarni chop eta olmaydi (cp1251 kabi kodировка) —
@@ -229,6 +229,8 @@ def _check_rate_limits(resp: requests.Response):
                 )
                 blocked_for = entry.get("estimated_time_to_regain_access") or 0
                 if blocked_for:
+                    until = datetime.now(timezone.utc) + timedelta(minutes=blocked_for)
+                    db.set_meta_blocked_until(until.strftime("%Y-%m-%d %H:%M:%S"))
                     log.error(
                         "[LIMIT] Meta kirishni vaqtincha to'xtatdi — %s daqiqadan keyin tiklanadi (%s)",
                         blocked_for, header,
@@ -237,6 +239,22 @@ def _check_rate_limits(resp: requests.Response):
                     log.warning("[LIMIT] Meta limitining %s%% ishlatilgan (%s)", worst, header)
     except Exception:
         log.debug("[LIMIT] sarlavhani o'qib bo'lmadi", exc_info=True)
+
+
+def is_meta_blocked() -> bool:
+    """Meta oldingi so'rovlardan birida bizni vaqtincha bloklaganini aytgan
+    bo'lsa va hali o'sha vaqt o'tmagan bo'lsa — True. Shunday paytda AI yangi
+    so'rov yubormaydi (blokni yanada uzaytirib yubormaslik uchun), suhbatni
+    operatorga belgilab qo'yadi — operator Instagram ilovasining o'zidan
+    to'g'ridan-to'g'ri javob yozishi mumkin."""
+    until = db.get_meta_blocked_until()
+    if not until:
+        return False
+    try:
+        until_dt = datetime.strptime(until, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return datetime.now(timezone.utc) < until_dt
 
 
 def send_dm_reply(recipient_ig_id: str, text: str, account):
@@ -612,6 +630,15 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
             is_fallback = True
             answer = (account["fallback_reply"] or "").strip() or DEFAULT_FALLBACK_REPLY
 
+    if is_meta_blocked():
+        # Meta bizni vaqtincha bloklagan — yangi so'rov yuborib, blokni
+        # uzaytirib yubormaymiz. Operator buni Instagram ilovasining o'zidan
+        # to'g'ridan-to'g'ri javoblashi kerak, shuning uchun "AI yordam
+        # so'ramoqda" nishoni bilan belgilaymiz.
+        log.warning("[AI-AUTO] conv=%s: Meta hali bloklangan, yuborilmadi", conversation_id)
+        db.set_ai_escalated(conversation_id, True)
+        return
+
     try:
         if conversation["channel"] in ("dm", "story"):
             send_dm_reply(conversation["customer_ig_id"], answer, account)
@@ -620,7 +647,11 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
                 return
             reply_to_comment(last_comment["raw_id"], answer, account)
     except GraphAPIError as e:
+        # Yuborish xatosi — ehtimol Meta limiti yoki token muammosi. Mijozga
+        # umuman javob ketmagani uchun bu suhbat operator e'tiborisiz
+        # qolmasligi kerak.
         log.error("[AI-AUTO] conv=%s yuborishda xatolik: %s", conversation_id, e)
+        db.set_ai_escalated(conversation_id, True)
         return
 
     message_id = db.add_message(conversation_id, "operator", answer, operator_name=AI_BOT_NAME)
