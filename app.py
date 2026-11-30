@@ -680,6 +680,18 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
             is_fallback = True
             answer = (account["fallback_reply"] or "").strip() or DEFAULT_FALLBACK_REPLY
 
+    # Mijoz bu suhbatda BIRINCHI marta yozyapti (hali hech kim javob
+    # bermagan) va to'g'ridan-to'g'ri savol bilan boshlagan (sof salom
+    # emas) — bunday holda ham avval salomlashish kerak, aks holda javob
+    # beodob/sovuq ko'rinadi. Javob allaqachon salom bilan boshlansa
+    # (LLM ba'zida o'zi shunday yozadi), qayta qo'shilmaydi.
+    if (
+        not is_greeting_only(customer_text)
+        and conversation["first_response_at"] is None
+        and not db._norm(answer).startswith(("assalom", "salom"))
+    ):
+        answer = "Assalomu alaykum! " + answer
+
     if is_meta_blocked():
         # Meta bizni vaqtincha bloklagan — yangi so'rov yuborib, blokni
         # uzaytirib yubormaymiz. Operator buni Instagram ilovasining o'zidan
