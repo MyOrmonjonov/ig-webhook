@@ -185,16 +185,27 @@ def store_incoming(channel: str, customer_ig_id: str, text: str, raw_id: str | N
 
 
 class GraphAPIError(Exception):
-    pass
+    def __init__(self, message: str, is_transient: bool = False):
+        super().__init__(message)
+        # Meta ba'zida o'zi "is_transient": true deb, bu VAQTINCHALIK
+        # nosozlik, qayta urinib ko'ring, deb aytadi (bizning tomondan
+        # ruxsat yoki ID muammosi emas). Bunday holatda qayta urinish
+        # ma'noga ega — doimiy xato (masalan noto'g'ri ID) bo'lsa esa
+        # qayta urinish foyda bermaydi, shuning uchun ikkisini ajratamiz.
+        self.is_transient = is_transient
 
 
 def _raise_graph_error(resp: requests.Response):
+    is_transient = False
     try:
-        message = resp.json().get("error", {}).get("message", resp.text)
+        error = resp.json().get("error", {})
+        message = error.get("message", resp.text)
+        is_transient = bool(error.get("is_transient")) or resp.status_code >= 500
     except ValueError:
         message = resp.text
-    log.error("[GRAPH] %s %s", resp.status_code, message)
-    raise GraphAPIError(message)
+        is_transient = resp.status_code >= 500
+    log.error("[GRAPH] %s %s%s", resp.status_code, message, " (vaqtinchalik)" if is_transient else "")
+    raise GraphAPIError(message, is_transient=is_transient)
 
 
 # Meta limitga yaqinlashganini OLDINDAN bilish uchun chegara (foizda).
@@ -257,30 +268,49 @@ def is_meta_blocked() -> bool:
     return datetime.now(timezone.utc) < until_dt
 
 
+# Meta o'zi "is_transient": true (yoki 5xx) qaytargan vaqtinchalik
+# nosozlikda nechta marta va qancha kutib qayta urinish. Doimiy xatolarda
+# (masalan noto'g'ri ID, ruxsat yo'qligi) umuman qayta urinilmaydi — bu
+# faqat Meta'ning o'zi "retry qiling" deb aytgan holatlar uchun.
+_GRAPH_RETRY_ATTEMPTS = 3
+_GRAPH_RETRY_DELAY_SECONDS = 2.0
+
+
+def _post_with_retry(url: str, **kwargs):
+    last_error = None
+    for attempt in range(_GRAPH_RETRY_ATTEMPTS):
+        resp = requests.post(url, timeout=10, **kwargs)
+        _check_rate_limits(resp)
+        if resp.ok:
+            return resp.json()
+        try:
+            _raise_graph_error(resp)
+        except GraphAPIError as e:
+            last_error = e
+            if not e.is_transient or attempt == _GRAPH_RETRY_ATTEMPTS - 1:
+                raise
+            log.warning(
+                "[GRAPH] vaqtinchalik xatolik, %s soniyadan keyin qayta uriniladi (%s/%s)",
+                _GRAPH_RETRY_DELAY_SECONDS, attempt + 1, _GRAPH_RETRY_ATTEMPTS,
+            )
+            time.sleep(_GRAPH_RETRY_DELAY_SECONDS)
+    raise last_error
+
+
 def send_dm_reply(recipient_ig_id: str, text: str, account):
-    resp = requests.post(
+    return _post_with_retry(
         f"{GRAPH_URL}/{account['ig_business_id']}/messages",
         params={"access_token": account["access_token"]},
         json={"recipient": {"id": recipient_ig_id}, "message": {"text": text}},
-        timeout=10,
     )
-    _check_rate_limits(resp)
-    if not resp.ok:
-        _raise_graph_error(resp)
-    return resp.json()
 
 
 def reply_to_comment(comment_id: str, text: str, account):
-    resp = requests.post(
+    return _post_with_retry(
         f"{GRAPH_URL}/{comment_id}/replies",
         params={"access_token": account["access_token"]},
         json={"message": text},
-        timeout=10,
     )
-    _check_rate_limits(resp)
-    if not resp.ok:
-        _raise_graph_error(resp)
-    return resp.json()
 
 
 def normalize_ts(iso: str | None) -> str | None:
