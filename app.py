@@ -629,6 +629,11 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
         conn.execute("UPDATE conversations SET status='answered' WHERE id=?", (conversation_id,))
         conn.commit()
         conn.close()
+    # AI ishonchli javob bera olmay qisqa raqamga yo'naltirgan bo'lsa — operator
+    # buni darhol ko'rishi kerak (qizil nishon + bildirishnoma). Keyinroq shu
+    # suhbatdagi boshqa xabarga AI o'zi ishonchli javob bersa — belgi olib
+    # tashlanadi (operator yozganda yoki suhbat yopilganda ham tozalanadi).
+    db.set_ai_escalated(conversation_id, is_fallback)
     threading.Thread(
         target=run_ai_scoring, args=(message_id, conversation_id, answer), daemon=True
     ).start()
@@ -827,6 +832,8 @@ def api_reply(conversation_id: int):
     conn.execute("UPDATE conversations SET status='answered' WHERE id=?", (conversation_id,))
     conn.commit()
     conn.close()
+    # Operator o'zi javob yozdi — AI "yordam so'ragan" nishoni endi kerak emas.
+    db.set_ai_escalated(conversation_id, False)
 
     threading.Thread(
         target=run_ai_scoring, args=(message_id, conversation_id, text), daemon=True
@@ -839,7 +846,15 @@ def api_reply(conversation_id: int):
 @login_required
 def api_close(conversation_id: int):
     db.set_status(conversation_id, "closed", closed_by=session.get("username"))
+    db.set_ai_escalated(conversation_id, False)
     return jsonify({"status": "closed"}), 200
+
+
+@app.get("/conversations/escalated-count")
+@login_required
+def api_escalated_count():
+    account_id = request.args.get("account", type=int)
+    return jsonify({"count": db.get_escalated_count(account_id)})
 
 
 @app.get("/stats")

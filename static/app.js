@@ -20,6 +20,7 @@ const KPI_VIEW_LABEL = {
   answered: "Javob berilgan suhbatlar",
   unanswered: "Javobsiz suhbatlar",
   overdue: "Kech qolgan suhbatlar (SLA muddati o'tgan)",
+  escalated: "AI yordam so'ragan suhbatlar",
 };
 
 const el = {
@@ -176,6 +177,7 @@ function matchesKpiView(c) {
   if (state.kpiView === "answered") return !!c.first_response_at;
   if (state.kpiView === "unanswered") return !c.first_response_at;
   if (state.kpiView === "overdue") return isOverdue(c);
+  if (state.kpiView === "escalated") return !!c.ai_escalated;
   return true;
 }
 
@@ -222,6 +224,7 @@ function renderList() {
         <div class="conv-bottom">
           <span class="chan-icon">${CHAN_ICON[c.channel] || ""}</span>
           <span class="pill ${c.status}">${STATUS_LABEL[c.status] || c.status}</span>
+          ${c.ai_escalated ? `<span class="pill escalated">AI yordam so'ramoqda</span>` : ""}
           ${isOverdue(c) ? `<span class="pill overdue">SLA o'tdi</span>` : ""}
           ${!state.accountFilter && c.account_label ? `<span class="pill account-pill">${escapeHtml(c.account_label)}</span>` : ""}
         </div>
@@ -250,7 +253,7 @@ function applyKpiViewFromUrl() {
   } else if (view === "closed") {
     state.filter = "closed";
     state.kpiView = null;
-  } else if (view === "answered" || view === "unanswered" || view === "overdue") {
+  } else if (view === "answered" || view === "unanswered" || view === "overdue" || view === "escalated") {
     state.kpiView = view;
   } else {
     return;

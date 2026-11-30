@@ -208,6 +208,11 @@ MIGRATIONS = [
     # shartlari, tayyorgarlik qoidalari...). AI o'qiydigan bilim bazasining
     # oxiriga qo'shiladi. Markdown ko'rinishida, paneldan tahrirlanadi.
     "ALTER TABLE ig_accounts ADD COLUMN kb_extra_md TEXT",
+    # AI savolga ishonchli javob topa olmay, mijozga qisqa raqamga qo'ng'iroq
+    # qilishni aytgan holatni belgilaydi — operator buni darhol ko'rib, o'zi
+    # javob yozishi kerak. Operator javob yozganda yoki suhbatni yopganda
+    # tozalanadi (pastdagi clear_ai_escalated() orqali).
+    "ALTER TABLE conversations ADD COLUMN ai_escalated INTEGER NOT NULL DEFAULT 0",
 ]
 
 
@@ -862,6 +867,28 @@ def set_status(conversation_id: int, status: str, closed_by: str | None = None):
         conn.execute("UPDATE conversations SET status=? WHERE id=?", (status, conversation_id))
     conn.commit()
     conn.close()
+
+
+def set_ai_escalated(conversation_id: int, flag: bool):
+    """AI ishonchli javob bera olmay, mijozni qisqa raqamga yo'naltirganda
+    True qilib belgilanadi — operator buni panelda darhol ko'rishi kerak.
+    Operator javob yozganda yoki suhbatni yopganda False qilib tozalanadi."""
+    conn = get_conn()
+    conn.execute("UPDATE conversations SET ai_escalated=? WHERE id=?", (1 if flag else 0, conversation_id))
+    conn.commit()
+    conn.close()
+
+
+def get_escalated_count(ig_account_id: int | None = None) -> int:
+    conn = get_conn()
+    acc_filter = " AND ig_account_id=?" if ig_account_id else ""
+    params = [ig_account_id] if ig_account_id else []
+    row = conn.execute(
+        f"SELECT COUNT(*) AS n FROM conversations WHERE ai_escalated=1 AND status != 'closed'{acc_filter}",
+        params,
+    ).fetchone()
+    conn.close()
+    return row["n"]
 
 
 def get_customer(ig_id: str):

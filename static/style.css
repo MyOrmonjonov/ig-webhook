@@ -181,6 +181,17 @@ button{ cursor:pointer; }
   border-left-color:var(--accent);
   font-weight:600;
 }
+.nav-badge{
+  margin-left:auto;
+  background:var(--crit);
+  color:#fff;
+  font-size:0.68rem;
+  font-weight:700;
+  line-height:1;
+  padding:3px 6px;
+  border-radius:100px;
+  cursor:pointer;
+}
 .side-icon{ width:18px; text-align:center; flex-shrink:0; font-size:1rem; }
 .sidebar-foot{
   display:flex; flex-direction:column; gap:10px;
@@ -604,6 +615,7 @@ img.avatar{ object-fit:cover; background:var(--neutral-soft); }
 .pill.answered{ background:var(--good-soft); color:var(--good); }
 .pill.closed{ background:var(--neutral-soft); color:var(--ink-muted); }
 .pill.overdue{ background:var(--crit-soft); color:var(--crit); }
+.pill.escalated{ background:var(--crit); color:#fff; }
 
 /* ---------- Thread panel ---------- */
 .thread{ flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; }
