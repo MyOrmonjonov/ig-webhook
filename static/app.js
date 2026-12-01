@@ -36,6 +36,7 @@ const el = {
   threadBody: document.getElementById("threadBody"),
   closeBtn: document.getElementById("closeBtn"),
   windowWarning: document.getElementById("windowWarning"),
+  escalatedBanner: document.getElementById("escalatedBanner"),
   postStrip: document.getElementById("postStrip"),
   postStripThumb: document.getElementById("postStripThumb"),
   postStripCaption: document.getElementById("postStripCaption"),
@@ -377,6 +378,8 @@ async function refreshThread() {
     el.windowWarning.hidden = !windowClosed;
     el.sendBtn.disabled = windowClosed;
   }
+
+  el.escalatedBanner.hidden = !conv.ai_escalated;
 }
 
 function saveFilters() {

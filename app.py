@@ -3,6 +3,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -510,6 +511,11 @@ AI_BOT_NAME = "AI yordamchisi"
 # o'zgartirish mumkin (ig_accounts.greeting_reply / .fallback_reply).
 DEFAULT_GREETING_REPLY = "Assalomu alaykum! 😊 Sizga qanday yordam bera olamiz?"
 
+# Mijoz o'ziga qo'ng'iroq qilishni so'raganda (yoki telefon raqamini
+# yuborganda) ishlatiladigan javob. Avval bunday holatda AI "siz bizga
+# qo'ng'iroq qiling" deb TESKARI javob berib yuborgan edi.
+DEFAULT_CALLBACK_REPLY = "Albatta! Operatorlarimiz tez orada shu raqamga qo'ng'iroq qilishadi. 🙏"
+
 # Bilim bazasida aniq javob topilmaganda ishlatiladigan javob — har doim bir xil,
 # qotib qolgan matn. Avval buni AI'ga erkin yozdirib ko'rgan edik (operatorga
 # o'xshab tabiiy ohangda), lekin bu kichik model (3B) real foydalanishda ba'zida
@@ -641,6 +647,33 @@ def is_greeting_only(text: str) -> bool:
     return normalized in GREETINGS
 
 
+# Faqat raqam, bo'shliq va +()- belgilaridan iborat, kamida 7 ta raqamli
+# xabar — mijoz ko'pincha shunchaki telefon raqamini yuboradi (operator
+# qo'ng'iroq qilishi uchun), savol sifatida emas.
+_PHONE_ONLY_RE = re.compile(r"^[\d\s+()\-]{6,20}$")
+
+
+def is_callback_request(text: str) -> bool:
+    """Mijoz BIZDAN unga qo'ng'iroq qilishni so'ragan holatni aniqlaydi:
+    "menga qo'ng'iroq qiling", "qaytib telefon qila olasizmi" yoki
+    shunchaki o'z telefon raqamini yuborgan bo'lsa (odatda shu kontekstda
+    — operator unga qo'ng'iroq qilishi uchun).
+
+    Bu MUHIM, chunki avval bunday holatda AI "siz BIZGA qo'ng'iroq qiling"
+    deb TESKARI javob berib yuborgan edi (haqiqiy production xatosi) —
+    mijoz allaqachon o'zi murojaat qilib, raqamini bergan, uni yana
+    qayergadir qo'ng'iroq qilishga yuborish noto'g'ri va asabiylantiradi."""
+    stripped = text.strip()
+    if _PHONE_ONLY_RE.match(stripped) and sum(ch.isdigit() for ch in stripped) >= 7:
+        return True
+    normalized = db._norm(text)
+    # "ngiro" — "qo'ng'iroq"ning har xil yozilishidagi (rasmiy "qongiroq",
+    # norasmiy kirillcha "kungirok" va h.k.) umumiy o'zagi.
+    has_call_word = any(w in normalized for w in ("ngiro", "telefon", "chaqir"))
+    has_request = any(w in normalized for w in ("menga", "manga", "qayt"))
+    return has_call_word and has_request
+
+
 def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message_id: int):
     """Mijozga yuboriladigan javobni tanlaydi.
 
@@ -691,7 +724,11 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
     doctor_match = db.match_kb_doctor(customer_text, account["id"])
 
     is_fallback = False
-    if is_reaction_only(customer_text):
+    # MUHIM: "va not is_callback_request" qismi shart. Mijoz shunchaki
+    # telefon raqamini yuborsa (masalan "998476656"), bu raqamda harf
+    # yo'q — is_reaction_only buni "stiker, javob kerak emas" deb xato
+    # tushunib, qo'ng'iroq so'rovini butunlay o'tkazib yuborgan edi.
+    if is_reaction_only(customer_text) and not is_callback_request(customer_text):
         # Mijoz faqat emoji/stiker yuborgan (masalan "👏👏👏") — bu savol emas.
         # AI rasmiy/professional javob berishi kerak, stikerga stiker bilan
         # "o'ynashmaydi" — bunday xabarlarga umuman aralashmaydi, operatorga
@@ -708,8 +745,17 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
     # Tartib muhim: ANIQ narsa (xizmat/shifokor) umumiy faktdan ustun turadi.
     # Masalan "Dermatolog konsultatsiyasi qancha" — bu aniq xizmat, shuning
     # uchun "Konsultatsiya narxlari (umumiy)" faktidan oldin tekshiriladi.
+    is_callback = False
     if is_greeting_only(customer_text):
         answer = (account["greeting_reply"] or "").strip() or DEFAULT_GREETING_REPLY
+    elif is_callback_request(customer_text):
+        # Mijoz bizdan qo'ng'iroq qilishni so'ragan — call-markazga qayta
+        # yo'naltirmaymiz (bu teskari bo'lardi), balki operator tez orada
+        # qo'ng'iroq qilishini aytamiz VA operatorga ko'rinadigan qilib
+        # belgilaymiz — bu AI hal qila olmaydigan, haqiqatan odam qo'ng'iroq
+        # qilishi kerak bo'lgan holat.
+        is_callback = True
+        answer = DEFAULT_CALLBACK_REPLY
     elif service_match:
         desc = f" {service_match['description']}" if service_match["description"] else ""
         price = (service_match["price"] or "").strip()
@@ -810,11 +856,15 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
         conn.execute("UPDATE conversations SET status='answered' WHERE id=?", (conversation_id,))
         conn.commit()
         conn.close()
-    # AI ishonchli javob bera olmay qisqa raqamga yo'naltirgan bo'lsa — operator
-    # buni darhol ko'rishi kerak (qizil nishon + bildirishnoma). Keyinroq shu
-    # suhbatdagi boshqa xabarga AI o'zi ishonchli javob bersa — belgi olib
-    # tashlanadi (operator yozganda yoki suhbat yopilganda ham tozalanadi).
-    db.set_ai_escalated(conversation_id, is_fallback)
+    # AI ishonchli javob bera olmay qisqa raqamga yo'naltirgan BO'LSA, YOKI
+    # mijoz qo'ng'iroq so'ragan BO'LSA — operator buni darhol ko'rishi kerak
+    # (qizil nishon + bildirishnoma). Ikkinchisi muhim: javob to'liq va
+    # to'g'ri bo'lsa ham ("operatorlar qo'ng'iroq qiladi"), buni AMALGA
+    # OSHIRISH uchun baribir HAQIQIY odam qo'ng'iroq qilishi kerak — AI buni
+    # o'zi bajara olmaydi. Keyinroq shu suhbatdagi boshqa xabarga AI o'zi
+    # ishonchli javob bersa — belgi olib tashlanadi (operator yozganda yoki
+    # suhbat yopilganda ham tozalanadi).
+    db.set_ai_escalated(conversation_id, is_fallback or is_callback)
     threading.Thread(
         target=run_ai_scoring, args=(message_id, conversation_id, answer), daemon=True
     ).start()
