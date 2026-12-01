@@ -105,6 +105,15 @@ def webhook_receive():
         return jsonify({"error": "invalid signature"}), 403
 
     payload = request.get_json(silent=True) or {}
+
+    # WhatsApp va Instagram'ning hodisa tuzilishi butunlay boshqa (WhatsApp'da
+    # "messaging" o'rniga "changes[].value.messages" ishlatiladi), shuning
+    # uchun eng tashqi "object" maydoniga qarab ikkiga ajratamiz. Ikkalasi
+    # ham BITTA Meta App'ning bitta webhook manzili orqali keladi.
+    if payload.get("object") == "whatsapp_business_account":
+        handle_whatsapp_webhook(payload)
+        return jsonify({"status": "ok"}), 200
+
     for entry in payload.get("entry", []):
         # HAR BIR hodisa alohida try ichida qayta ishlanadi. Bitta buzuq/kutilmagan
         # hodisa butun so'rovni 500 bilan yiqitsa, Meta uni qayta-qayta yuboraveradi
@@ -166,6 +175,37 @@ def handle_dm(event: dict, account):
         store_incoming("dm", sender_id, text, message_id, account)
 
 
+def handle_whatsapp_webhook(payload: dict):
+    for entry in payload.get("entry", []):
+        try:
+            for change in entry.get("changes", []):
+                if change.get("field") != "messages":
+                    continue  # "statuses" (yetkazildi/okildi) ham shu yerga keladi — bizga kerak emas
+                try:
+                    handle_whatsapp_change(change.get("value", {}))
+                except Exception:
+                    log.exception("WhatsApp xabarini qayta ishlashda xatolik")
+        except Exception:
+            log.exception("WhatsApp webhook entry'sini qayta ishlashda xatolik")
+
+
+def handle_whatsapp_change(value: dict):
+    phone_number_id = (value.get("metadata") or {}).get("phone_number_id")
+    account = db.get_ig_account_by_whatsapp_phone_id(phone_number_id) if phone_number_id else None
+    if not account:
+        log.warning("tanilmagan WhatsApp raqami uchun hodisa, e'tiborsiz qoldirildi: %s", phone_number_id)
+        return
+    for message in value.get("messages", []):
+        if message.get("type") != "text":
+            continue  # hozircha faqat matnli xabarlar qabul qilinadi
+        text = (message.get("text") or {}).get("body")
+        sender_id = message.get("from")
+        message_id = message.get("id")
+        if not text or not sender_id:
+            continue
+        store_incoming("whatsapp", sender_id, text, message_id, account)
+
+
 def store_incoming(channel: str, customer_ig_id: str, text: str, raw_id: str | None, account, post_ref: str | None = None):
     if db.message_exists(raw_id):
         # Meta webhook'i ba'zan bir xil hodisani qayta yuboradi (masalan javob
@@ -185,7 +225,7 @@ def store_incoming(channel: str, customer_ig_id: str, text: str, raw_id: str | N
 
 
 class GraphAPIError(Exception):
-    def __init__(self, message: str, is_transient: bool = False):
+    def __init__(self, message: str, is_transient: bool = False, error_code: int | None = None):
         super().__init__(message)
         # Meta ba'zida o'zi "is_transient": true deb, bu VAQTINCHALIK
         # nosozlik, qayta urinib ko'ring, deb aytadi (bizning tomondan
@@ -193,19 +233,29 @@ class GraphAPIError(Exception):
         # ma'noga ega — doimiy xato (masalan noto'g'ri ID) bo'lsa esa
         # qayta urinish foyda bermaydi, shuning uchun ikkisini ajratamiz.
         self.is_transient = is_transient
+        # WhatsApp'ning 131047 kodi — "24 soatlik oyna yopiq, shablonsiz
+        # erkin matn yuborib bo'lmaydi". Bu ham DOIMIY (qayta urinish
+        # foydasiz), lekin boshqa doimiy xatolardan farqli — operator
+        # buni ko'rib, WhatsApp ilovasining o'zidan yozishi kerak.
+        self.error_code = error_code
+
+
+WHATSAPP_WINDOW_CLOSED_CODE = 131047
 
 
 def _raise_graph_error(resp: requests.Response):
     is_transient = False
+    error_code = None
     try:
         error = resp.json().get("error", {})
         message = error.get("message", resp.text)
+        error_code = error.get("code")
         is_transient = bool(error.get("is_transient")) or resp.status_code >= 500
     except ValueError:
         message = resp.text
         is_transient = resp.status_code >= 500
     log.error("[GRAPH] %s %s%s", resp.status_code, message, " (vaqtinchalik)" if is_transient else "")
-    raise GraphAPIError(message, is_transient=is_transient)
+    raise GraphAPIError(message, is_transient=is_transient, error_code=error_code)
 
 
 # Meta limitga yaqinlashganini OLDINDAN bilish uchun chegara (foizda).
@@ -310,6 +360,20 @@ def reply_to_comment(comment_id: str, text: str, account):
         f"{GRAPH_URL}/{comment_id}/replies",
         params={"access_token": account["access_token"]},
         json={"message": text},
+    )
+
+
+def send_whatsapp_reply(recipient_wa_id: str, text: str, account):
+    return _post_with_retry(
+        f"{GRAPH_URL}/{account['whatsapp_phone_number_id']}/messages",
+        headers={"Authorization": f"Bearer {account['whatsapp_access_token']}"},
+        json={
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": recipient_wa_id,
+            "type": "text",
+            "text": {"body": text},
+        },
     )
 
 
@@ -704,15 +768,23 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
     try:
         if conversation["channel"] in ("dm", "story"):
             send_dm_reply(conversation["customer_ig_id"], answer, account)
+        elif conversation["channel"] == "whatsapp":
+            send_whatsapp_reply(conversation["customer_ig_id"], answer, account)
         else:
             if not last_comment or not last_comment["raw_id"]:
                 return
             reply_to_comment(last_comment["raw_id"], answer, account)
     except GraphAPIError as e:
-        # Yuborish xatosi — ehtimol Meta limiti yoki token muammosi. Mijozga
-        # umuman javob ketmagani uchun bu suhbat operator e'tiborisiz
-        # qolmasligi kerak.
-        log.error("[AI-AUTO] conv=%s yuborishda xatolik: %s", conversation_id, e)
+        # Yuborish xatosi — ehtimol Meta limiti yoki token muammosi, yoki
+        # WhatsApp'da 24 soatlik javob oynasi yopilgani (kod 131047) —
+        # bunda shablonsiz erkin matn yuborib bo'lmaydi, operator WhatsApp
+        # ilovasining o'zidan javob yozishi yoki shablon yuborishi kerak.
+        # Qaysi sabab bo'lmasin, mijozga javob ketmagani uchun bu suhbat
+        # operator e'tiborisiz qolmasligi kerak.
+        if e.error_code == WHATSAPP_WINDOW_CLOSED_CODE:
+            log.warning("[AI-AUTO] conv=%s: WhatsApp 24 soatlik oyna yopiq, shablon kerak", conversation_id)
+        else:
+            log.error("[AI-AUTO] conv=%s yuborishda xatolik: %s", conversation_id, e)
         db.set_ai_escalated(conversation_id, True)
         return
 
@@ -974,6 +1046,8 @@ def api_reply(conversation_id: int):
     try:
         if conversation["channel"] in ("dm", "story"):
             send_dm_reply(conversation["customer_ig_id"], text, account)
+        elif conversation["channel"] == "whatsapp":
+            send_whatsapp_reply(conversation["customer_ig_id"], text, account)
         else:
             if not last or not last["raw_id"]:
                 return jsonify({"error": "Asl komment ID topilmadi"}), 400
@@ -1069,6 +1143,9 @@ def api_get_ai_settings():
         "greeting_reply": (account["greeting_reply"] or "").strip() or DEFAULT_GREETING_REPLY,
         "fallback_reply": (account["fallback_reply"] or "").strip() or DEFAULT_FALLBACK_REPLY,
         "price_unknown_reply": (account["price_unknown_reply"] or "").strip() or DEFAULT_PRICE_UNKNOWN_REPLY,
+        "whatsapp_phone_number_id": account["whatsapp_phone_number_id"] or "",
+        # Token xavfsizlik uchun to'liq qaytarilmaydi — faqat sozlangan-sozlanmaganligi ko'rinadi.
+        "whatsapp_access_token_set": bool(account["whatsapp_access_token"]),
     })
 
 
@@ -1096,6 +1173,13 @@ def api_set_ai_settings():
             (body.get("fallback_reply") or "").strip(),
             (body.get("price_unknown_reply") or "").strip(),
         )
+    if "whatsapp_phone_number_id" in body or "whatsapp_access_token" in body:
+        account = db.get_ig_account(account_id)
+        phone_id = (body.get("whatsapp_phone_number_id") or "").strip() or account["whatsapp_phone_number_id"]
+        # Token bo'sh yuborilsa, ESKI tokenni o'chirib tashlamaymiz —
+        # faqat telefon ID'ni yangilab, tokenga tegmaymiz.
+        token = (body.get("whatsapp_access_token") or "").strip() or account["whatsapp_access_token"]
+        db.set_whatsapp_credentials(account_id, phone_id, token)
     return jsonify({"status": "saved"})
 
 

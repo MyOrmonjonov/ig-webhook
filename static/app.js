@@ -65,9 +65,10 @@ const CHAN_ICON = {
   comment: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L4 20l1-4.5A8.5 8.5 0 1 1 21 11.5Z"/></svg>`,
   dm: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/></svg>`,
   story: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2"/></svg>`,
+  whatsapp: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L4 20l1-4.5A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8.5 10.5c0 3 2.5 5.5 5.5 5.5"/></svg>`,
 };
 
-const CHAN_LABEL = { comment: "Komentariya", dm: "Direct xabar", story: "Hikoyaga javob" };
+const CHAN_LABEL = { comment: "Komentariya", dm: "Direct xabar", story: "Hikoyaga javob", whatsapp: "WhatsApp" };
 
 // Backenddagi app.py'dagi AI_BOT_NAME konstantasi bilan mos kelishi shart —
 // operator-yozgan xabarlardan AI yozganlarini ajratib, "AI javob" belgisini ko'rsatish uchun.

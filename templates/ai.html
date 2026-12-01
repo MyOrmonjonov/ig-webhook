@@ -157,6 +157,26 @@
       <span class="sla-saved" id="repliesSaved" hidden>Saqlandi ✓</span>
       <button type="button" id="saveRepliesBtn">Saqlash</button>
     </div>
+
+    <div class="kb-head" style="margin-top:22px;">
+      <label class="kb-label">WhatsApp ulanishi</label>
+      <span class="kb-hint">Meta Business'dan olingan telefon raqam ID va access token. Xavfsizlik uchun token qayta ko'rsatilmaydi — faqat yangilamoqchi bo'lsangiz kiriting, aks holda bo'sh qoldiring.</span>
+    </div>
+    <div class="reply-fields">
+      <label class="reply-field">
+        <span>Telefon raqam ID (phone_number_id)</span>
+        <input type="text" id="whatsappPhoneId" placeholder="masalan: 106540352242922">
+      </label>
+      <label class="reply-field">
+        <span>Access token <span id="whatsappTokenStatus"></span></span>
+        <input type="password" id="whatsappToken" placeholder="Yangilash uchun yozing">
+      </label>
+    </div>
+    <div class="ai-settings-actions">
+      <span class="sla-saved" id="whatsappSaved" hidden>Saqlandi ✓</span>
+      <button type="button" id="saveWhatsappBtn">Saqlash</button>
+    </div>
+
     <div class="form-error" id="aiFormError" hidden></div>
   </section>
 

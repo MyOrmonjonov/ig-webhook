@@ -58,6 +58,10 @@ async function loadAiSettings() {
     document.getElementById("greetingReply").value = data.greeting_reply || "";
     document.getElementById("fallbackReply").value = data.fallback_reply || "";
     document.getElementById("priceUnknownReply").value = data.price_unknown_reply || "";
+    document.getElementById("whatsappPhoneId").value = data.whatsapp_phone_number_id || "";
+    document.getElementById("whatsappToken").value = "";
+    document.getElementById("whatsappTokenStatus").textContent = data.whatsapp_access_token_set
+      ? "(sozlangan — yashirin)" : "(hali sozlanmagan)";
     // Kutish vaqti barcha akkauntlar uchun umumiy, lekin shu so'rov bilan
     // birga keladi — foydalanuvchi tahrirlayotgan bo'lsa ustiga yozmaymiz.
     const delayInput = document.getElementById("aiDelayInput");
@@ -85,6 +89,25 @@ document.getElementById("saveRepliesBtn").addEventListener("click", async () => 
     const saved = document.getElementById("repliesSaved");
     saved.hidden = false;
     setTimeout(() => { saved.hidden = true; }, 2500);
+  } catch (err) {
+    showAiMessage("Saqlanmadi: " + err.message);
+  }
+});
+
+document.getElementById("saveWhatsappBtn").addEventListener("click", async () => {
+  if (!currentAccountId) { showAiMessage("Avval akkaunt tanlang"); return; }
+  const whatsapp_phone_number_id = document.getElementById("whatsappPhoneId").value.trim();
+  const whatsapp_access_token = document.getElementById("whatsappToken").value.trim();
+  try {
+    await api("/settings/ai", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account: currentAccountId, whatsapp_phone_number_id, whatsapp_access_token }),
+    });
+    const saved = document.getElementById("whatsappSaved");
+    saved.hidden = false;
+    setTimeout(() => { saved.hidden = true; }, 2500);
+    await loadAiSettings();
   } catch (err) {
     showAiMessage("Saqlanmadi: " + err.message);
   }

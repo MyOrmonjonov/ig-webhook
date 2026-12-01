@@ -236,6 +236,12 @@ MIGRATIONS = [
     # javob yozishi kerak. Operator javob yozganda yoki suhbatni yopganda
     # tozalanadi (pastdagi clear_ai_escalated() orqali).
     "ALTER TABLE conversations ADD COLUMN ai_escalated INTEGER NOT NULL DEFAULT 0",
+    # WhatsApp — xuddi shu akkauntning (bitta kasalxonaning) qo'shimcha
+    # kanali. Bilim bazasi/AI sozlamalari Instagram bilan BIR XIL
+    # ig_accounts qatorida saqlanadi — mijoz qaysi kanaldan yozishidan
+    # qat'iy nazar, javob bir xil manbadan keladi.
+    "ALTER TABLE ig_accounts ADD COLUMN whatsapp_phone_number_id TEXT",
+    "ALTER TABLE ig_accounts ADD COLUMN whatsapp_access_token TEXT",
 ]
 
 
@@ -745,6 +751,25 @@ def get_ig_account_by_business_id(ig_business_id: str):
     row = conn.execute("SELECT * FROM ig_accounts WHERE ig_business_id=?", (ig_business_id,)).fetchone()
     conn.close()
     return row
+
+
+def get_ig_account_by_whatsapp_phone_id(phone_number_id: str):
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT * FROM ig_accounts WHERE whatsapp_phone_number_id=?", (phone_number_id,)
+    ).fetchone()
+    conn.close()
+    return row
+
+
+def set_whatsapp_credentials(account_id: int, phone_number_id: str, access_token: str):
+    conn = get_conn()
+    conn.execute(
+        "UPDATE ig_accounts SET whatsapp_phone_number_id=?, whatsapp_access_token=? WHERE id=?",
+        (phone_number_id, access_token, account_id),
+    )
+    conn.commit()
+    conn.close()
 
 
 def upsert_ig_account(label: str, ig_business_id: str, access_token: str) -> int:
