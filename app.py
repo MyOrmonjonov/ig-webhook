@@ -696,6 +696,14 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
         # AI rasmiy/professional javob berishi kerak, stikerga stiker bilan
         # "o'ynashmaydi" — bunday xabarlarga umuman aralashmaydi, operatorga
         # qoldiradi (barcha kanallarda: komment, DM, story).
+        #
+        # Lekin statistikada bunday suhbat "javobsiz" deb hisoblanmasligi
+        # kerak (soxta SLA-buzilish ogohlantirishi chiqarmasligi uchun).
+        # FAQAT shu stiker suhbatdagi BIRINCHI xabar bo'lsagina belgilaymiz —
+        # aks holda, agar oldinroq haqiqiy (javob kutayotgan) savol bo'lsa,
+        # uni "javob kerak emas" deb xato yashirib qo'yish xavfi bor edi.
+        if db.is_first_customer_message(conversation_id, customer_message_id):
+            db.set_needs_response(conversation_id, False)
         return
     # Tartib muhim: ANIQ narsa (xizmat/shifokor) umumiy faktdan ustun turadi.
     # Masalan "Dermatolog konsultatsiyasi qancha" — bu aniq xizmat, shuning
@@ -744,14 +752,22 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
             is_fallback = True
             answer = (account["fallback_reply"] or "").strip() or DEFAULT_FALLBACK_REPLY
 
-    # Mijoz bu suhbatda BIRINCHI marta yozyapti (hali hech kim javob
-    # bermagan) va to'g'ridan-to'g'ri savol bilan boshlagan (sof salom
-    # emas) — bunday holda ham avval salomlashish kerak, aks holda javob
-    # beodob/sovuq ko'rinadi. Javob allaqachon salom bilan boshlansa
-    # (LLM ba'zida o'zi shunday yozadi), qayta qo'shilmaydi.
+    # Mijoz bu suhbatda BIRINCHI marta yozyapti va to'g'ridan-to'g'ri savol
+    # bilan boshlagan (sof salom emas) — bunday holda ham avval
+    # salomlashish kerak, aks holda javob beodob/sovuq ko'rinadi. Javob
+    # allaqachon salom bilan boshlansa (LLM ba'zida o'zi shunday yozadi),
+    # qayta qo'shilmaydi.
+    #
+    # MUHIM: "conversations.first_response_at hali bo'shmi" EMAS, balki
+    # "aynan SHU xabar — mijozning birinchi xabarimi" tekshiriladi (xabar
+    # ID bo'yicha, vaqt bo'yicha emas). Mijoz ketma-ket ikkita xabar
+    # yuborsa, ikkalasi ham deyarli bir vaqtda alohida oqimda ishlanadi —
+    # vaqtga tayangan tekshiruv ikkalasida ham "ha, birinchi" deb chiqib,
+    # ikkita "Assalomu alaykum!" ketib qolgan edi (haqiqiy production
+    # xatosi). Xabar ID bo'yicha solishtirish poyga holatiga tushmaydi.
     if (
         not is_greeting_only(customer_text)
-        and conversation["first_response_at"] is None
+        and db.is_first_customer_message(conversation_id, customer_message_id)
         and not db._norm(answer).startswith(("assalom", "salom"))
     ):
         answer = "Assalomu alaykum! " + answer

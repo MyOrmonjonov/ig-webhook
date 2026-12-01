@@ -242,6 +242,11 @@ MIGRATIONS = [
     # qat'iy nazar, javob bir xil manbadan keladi.
     "ALTER TABLE ig_accounts ADD COLUMN whatsapp_phone_number_id TEXT",
     "ALTER TABLE ig_accounts ADD COLUMN whatsapp_access_token TEXT",
+    # Mijoz faqat stiker/emoji yuborsa (masalan "🔥🔥🔥"), AI ataylab javob
+    # bermaydi — bu savol emas. Lekin statistikada bunday suhbat "javobsiz"
+    # deb hisoblanib, soxta SLA-buzilish ogohlantirishi chiqarardi. Shu
+    # bayroq orqali bunday suhbatlar "javobsiz" hisobidan chiqarib tashlanadi.
+    "ALTER TABLE conversations ADD COLUMN needs_response INTEGER NOT NULL DEFAULT 1",
 ]
 
 
@@ -1223,7 +1228,7 @@ def get_team_stats(ig_account_id: int | None = None):
     ).fetchone()
     overdue_now = conn.execute(
         "SELECT COUNT(*) AS n FROM conversations "
-        "WHERE first_response_at IS NULL AND status != 'closed' "
+        "WHERE first_response_at IS NULL AND status != 'closed' AND needs_response=1 "
         f"AND (julianday('now') - julianday(created_at)) * 24 * 60 > ?{acc_filter}",
         [sla_minutes] + acc_params,
     ).fetchone()
@@ -1239,7 +1244,7 @@ def get_team_stats(ig_account_id: int | None = None):
         acc_params,
     ).fetchone()
     unanswered = conn.execute(
-        f"SELECT COUNT(*) AS n FROM conversations WHERE first_response_at IS NULL{acc_filter}",
+        f"SELECT COUNT(*) AS n FROM conversations WHERE first_response_at IS NULL AND needs_response=1{acc_filter}",
         acc_params,
     ).fetchone()
     conn.close()
@@ -1320,6 +1325,33 @@ def get_conversation(conversation_id: int):
     return row
 
 
+def set_needs_response(conversation_id: int, flag: bool):
+    conn = get_conn()
+    conn.execute("UPDATE conversations SET needs_response=? WHERE id=?", (1 if flag else 0, conversation_id))
+    conn.commit()
+    conn.close()
+
+
+def is_first_customer_message(conversation_id: int, message_id: int) -> bool:
+    """Shu xabar — suhbatdagi mijozning ENG BIRINCHI xabarimi?
+
+    Mijoz ketma-ket ikkita xabar yuborsa (masalan "Zo'r chiqibti" va
+    "Rahmat"), ikkalasi ham DEYARLI BIR VAQTDA alohida oqimda qayta
+    ishlanadi. Agar "bu birinchi javobmi?" tekshiruvi vaqtga (masalan
+    conversations.first_response_at hali bo'shmi) tayansa, ikkala oqim
+    ham bir-biridan oldin ulgurib, ikkalasi ham "ha, birinchi" deb xato
+    xulosaga kelishi mumkin — natijada ikkita "Assalomu alaykum!" ketib
+    qoladi. Xabar ID'lari esa SQLite tomonidan ATOMIK tartibda beriladi,
+    shuning uchun shu taqqoslash hech qachon poyga holatiga tushmaydi."""
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT MIN(id) AS first_id FROM messages WHERE conversation_id=? AND sender_type='customer'",
+        (conversation_id,),
+    ).fetchone()
+    conn.close()
+    return row["first_id"] == message_id
+
+
 def has_operator_replied_since(conversation_id: int, after_message_id: int, ai_name: str = "AI yordamchisi") -> bool:
     """Shu suhbatda, KO'RSATILGAN mijoz xabaridan KEYIN jonli operator (AI
     emas) javob yozganmi.
@@ -1363,19 +1395,23 @@ def get_first_responder_split(ig_account_id: int | None = None, ai_name: str = "
         f"WHERE f.rn = 1{acc_filter}",
         params,
     ).fetchone()
-    total = conn.execute(
-        f"SELECT COUNT(*) AS n FROM conversations c WHERE 1=1{acc_filter}",
+    # "javobsiz" — faqat HAQIQATDA javob kutilayotgan suhbatlar (stiker/
+    # emoji-faqat suhbatlar bu yerga kirmaydi, chunki ularga AI ataylab
+    # javob bermaydi — bu "javobsiz qolib ketish" emas).
+    unanswered_row = conn.execute(
+        f"SELECT COUNT(*) AS n FROM conversations c WHERE c.first_response_at IS NULL AND c.needs_response=1{acc_filter}",
         [ig_account_id] if ig_account_id else [],
     ).fetchone()
     conn.close()
     answered = row["answered"] or 0
     ai = row["ai"] or 0
+    unanswered = unanswered_row["n"] or 0
     return {
         "ai": ai,
         "operator": answered - ai,
         "answered": answered,
-        "unanswered": (total["n"] or 0) - answered,
-        "total": total["n"] or 0,
+        "unanswered": unanswered,
+        "total": answered + unanswered,
     }
 
 

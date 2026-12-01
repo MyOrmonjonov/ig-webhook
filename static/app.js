@@ -149,7 +149,7 @@ function shortRef(ref) {
 }
 
 function isOverdue(c) {
-  if (!state.slaMinutes || c.first_response_at || c.status === "closed") return false;
+  if (!state.slaMinutes || c.first_response_at || c.status === "closed" || !c.needs_response) return false;
   const created = toDate(c.created_at);
   if (!created) return false;
   return (Date.now() - created.getTime()) / 60000 > state.slaMinutes;
@@ -176,7 +176,7 @@ function matchesSearch(c, q) {
 function matchesKpiView(c) {
   if (!state.kpiView) return true;
   if (state.kpiView === "answered") return !!c.first_response_at;
-  if (state.kpiView === "unanswered") return !c.first_response_at;
+  if (state.kpiView === "unanswered") return !c.first_response_at && !!c.needs_response;
   if (state.kpiView === "overdue") return isOverdue(c);
   if (state.kpiView === "escalated") return !!c.ai_escalated;
   return true;
