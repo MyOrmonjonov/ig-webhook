@@ -46,7 +46,7 @@ async function load() {
   const qs = accountFilter ? `?account=${accountFilter}` : "";
   const res = await fetch(`/stats/data${qs}`);
   const data = await res.json();
-  renderKpis(data.team);
+  renderKpis(data.team, data.first_responder);
   renderStatusBars(data.team.by_status);
   renderOperators(data.operators);
   renderOverdueBanner(data.team);
@@ -253,7 +253,7 @@ const ICONS = {
   sparkles: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.9 4.9L5 9l4.9 1.9L12 16l1.9-5.1L19 9l-5.1-2.1Z"/><path d="M5 17.5 4.2 19 2.5 19.8 4.2 20.6 5 22.5l.8-1.9 1.7-.8-1.7-.8Z"/></svg>',
 };
 
-function renderKpis(team) {
+function renderKpis(team, firstResponder) {
   const total = Object.values(team.by_status || {}).reduce((a, b) => a + b, 0);
   const closed = team.by_status?.closed || 0;
   const closedPct = total ? Math.round((closed / total) * 100) : 0;
@@ -376,6 +376,30 @@ function renderKpis(team) {
     cls: aiCls,
     icon: "sparkles",
     color: aiCls === "crit" ? "red" : aiCls === "warn" ? "amber" : "blue",
+  });
+
+  // Operator va AI qanchasiga BIRINCHI bo'lib javob bergani — "Kim birinchi
+  // javob berdi" panelidagi bir xil ma'lumot, lekin yuqoridagi asosiy
+  // raqamlar qatorida ham ko'rinib tursin deb alohida karta qilib chiqarildi.
+  const fr = firstResponder || {};
+  const frTotal = fr.total || 0;
+  const operatorPct = frTotal ? Math.round(((fr.operator || 0) / frTotal) * 100) : 0;
+  const aiPct = frTotal ? Math.round(((fr.ai || 0) / frTotal) * 100) : 0;
+  cards.push({
+    label: "Operator javob berdi",
+    tip: "Nechta suhbatga BIRINCHI bo'lib jonli operator (AI emas) javob bergan. Hisob jamidan: operator birinchi javob bergan suhbatlar / jami suhbatlar.",
+    val: fr.operator || 0,
+    sub: frTotal ? `jamining ${operatorPct}%` : "suhbat yo'q",
+    icon: "check",
+    color: "blue",
+  });
+  cards.push({
+    label: "AI javob berdi",
+    tip: "Nechta suhbatga BIRINCHI bo'lib AI (bot) javob bergan — operator ulgurmagan yoki umuman kerak bo'lmagan. Hisob jamidan: AI birinchi javob bergan suhbatlar / jami suhbatlar.",
+    val: fr.ai || 0,
+    sub: frTotal ? `jamining ${aiPct}%` : "suhbat yo'q",
+    icon: "sparkles",
+    color: "blue",
   });
 
   document.getElementById("kpiRow").innerHTML = cards.map((c) => `
