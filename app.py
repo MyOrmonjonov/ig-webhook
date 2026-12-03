@@ -32,6 +32,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
 import llm
+from db import is_reaction_only, is_greeting_only, is_callback_request
 
 load_dotenv()
 
@@ -617,61 +618,10 @@ def build_kb_reply(account, customer_text: str, history: list | None = None) -> 
     return answer, result.get("asos", "")[:150]
 
 
-# Taqqoslash db._norm() orqali amalga oshadi: kirill lotinga o'giriladi va
-# apostroflar tushiriladi. Shuning uchun bu yerda faqat LOTIN ko'rinishlari
-# kerak — "Ассалому алейкум" ham shu ro'yxatga tushadi.
-GREETINGS = {
-    "salom", "salomlar", "assalom", "assalomu alaykum", "assalom alaykum",
-    "assalomu aleykum", "assalom aleykum", "assalomalaykum", "assalomaleykum",
-    "assalomu alaykum va rahmatullohi va barakatuh",
-    "hi", "hello", "hey",
-    # Ruscha salomlashishlar (transliteratsiyadan keyingi ko'rinishi)
-    "privet", "zdravstvuyte", "zdrastvuyte", "dobriy den", "dobriy vecher",
-}
-
-
-def is_reaction_only(text: str) -> bool:
-    """Mijoz xabari faqat emoji/stiker/belgilardan iborat bo'lsa True (masalan
-    '👏👏👏' yoki '❤️'). Bunday xabar savol emas — AI'ga "savolga javob
-    berolmadim, qo'ng'iroq qiling" deb yozdirish o'rinsiz bo'lardi, shuning
-    uchun bunday xabarlarga AI umuman aralashmaydi, operatorga qoldiriladi."""
-    stripped = text.strip()
-    return bool(stripped) and not any(ch.isalpha() for ch in stripped)
-
-
-def is_greeting_only(text: str) -> bool:
-    """Mijoz xabari faqat salomlashishdan iborat bo'lsa True. Bunday xabarlar
-    tuzilgan jadvallardagi (faktlar/xizmatlar/shifokorlar) hech biriga mos
-    kelmaydi, shuning uchun alohida, qotib qolgan (hardcoded) javob beramiz."""
-    normalized = db._norm(text).strip().strip("!.,? ")
-    return normalized in GREETINGS
-
-
-# Faqat raqam, bo'shliq va +()- belgilaridan iborat, kamida 7 ta raqamli
-# xabar — mijoz ko'pincha shunchaki telefon raqamini yuboradi (operator
-# qo'ng'iroq qilishi uchun), savol sifatida emas.
-_PHONE_ONLY_RE = re.compile(r"^[\d\s+()\-]{6,20}$")
-
-
-def is_callback_request(text: str) -> bool:
-    """Mijoz BIZDAN unga qo'ng'iroq qilishni so'ragan holatni aniqlaydi:
-    "menga qo'ng'iroq qiling", "qaytib telefon qila olasizmi" yoki
-    shunchaki o'z telefon raqamini yuborgan bo'lsa (odatda shu kontekstda
-    — operator unga qo'ng'iroq qilishi uchun).
-
-    Bu MUHIM, chunki avval bunday holatda AI "siz BIZGA qo'ng'iroq qiling"
-    deb TESKARI javob berib yuborgan edi (haqiqiy production xatosi) —
-    mijoz allaqachon o'zi murojaat qilib, raqamini bergan, uni yana
-    qayergadir qo'ng'iroq qilishga yuborish noto'g'ri va asabiylantiradi."""
-    stripped = text.strip()
-    if _PHONE_ONLY_RE.match(stripped) and sum(ch.isdigit() for ch in stripped) >= 7:
-        return True
-    normalized = db._norm(text)
-    # "ngiro" — "qo'ng'iroq"ning har xil yozilishidagi (rasmiy "qongiroq",
-    # norasmiy kirillcha "kungirok" va h.k.) umumiy o'zagi.
-    has_call_word = any(w in normalized for w in ("ngiro", "telefon", "chaqir"))
-    has_request = any(w in normalized for w in ("menga", "manga", "qayt"))
-    return has_call_word and has_request
+# is_reaction_only / is_greeting_only / is_callback_request endi db.py'da
+# (fayl boshida import qilingan) — ular toza matn-tasniflash funksiyalari,
+# Flask ilovasini import qilmasdan sinovdan o'tkazish mumkin
+# (tests/test_kb_matching.py).
 
 
 def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message_id: int):

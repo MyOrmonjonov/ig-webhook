@@ -309,7 +309,6 @@ def match_kb_fact(text: str, ig_account_id: int):
     """Mijoz xabari qaysidir faktning kalit so'zlaridan birini o'z ichiga olsa,
     o'sha faktni qaytaradi (LLM chaqirmasdan, zudlik bilan javob berish uchun).
     Faqat SHU akkauntga tegishli faktlar orasidan qidiradi."""
-    normalized = _norm(text)
     conn = get_conn()
     facts = conn.execute("SELECT * FROM kb_facts WHERE ig_account_id=? ORDER BY id", (ig_account_id,)).fetchall()
     conn.close()
@@ -317,13 +316,7 @@ def match_kb_fact(text: str, ig_account_id: int):
     for fact in facts:
         keywords = [_norm(k.strip()) for k in fact["keywords"].split(",") if k.strip()]
         for kw in keywords:
-            if kw in normalized:
-                return fact
-            # To'g'ridan-to'g'ri mos kelmasa, o'zbekcha qo'shimchalarni hisobga
-            # olib tekshiramiz: "ish vaqti" kalit so'zi "ish VAQTLARI qachon"
-            # degan savolga ham mos kelishi kerak.
-            kw_words = kw.split()
-            if kw_words and all(_stem_match(w, text_words) for w in kw_words):
+            if _keyword_phrase_matches(kw, text_words):
                 return fact
     return None
 
@@ -400,6 +393,28 @@ def _words(text: str) -> set:
     # degan BOSHQA so'zning ichiga tasodifan "mos kelib qolmasligi" uchun
     # (oddiy substring tekshiruvi buni xato moslashtirib yuborardi).
     return {w.strip(".,!?\"()") for w in _norm(text).split()}
+
+
+def _keyword_phrase_matches(kw: str, text_words: set) -> bool:
+    """Admin kiritgan kalit so'z (bitta yoki bir nechta so'zli) mijoz matnida
+    bormi — har bir so'z UCHUN ALOHIDA, chegara-xabardor tekshiriladi
+    (_stem_match orqali), oddiy substring EMAS.
+
+    MUHIM: bu funksiya yaratilishidan oldin har uchta joy (kb_facts,
+    kb_services, kb_doctors) birinchi navbatda `kw in normalized` — ya'ni
+    ichma-ich substring — tekshiruvini ishlatardi. Bitta so'zli kalit
+    so'zlar uchun bu real production xatolariga olib kelgan edi: "yo'nalish"
+    "yo'nalishida" ichida, "klinika" "poliklinika" ichida, "pul" "ko'pul..."
+    kabi so'zlar ichida tasodifan topilib, butunlay aloqasiz xabarlarga
+    (masalan SMM-spam) noto'g'ri javob chiqarib yuborgan. Har safar bitta
+    aniq kalit so'zni torroq qilib (ma'lumot darajasida) tuzatilgan, lekin
+    o'zak sabab — kodning o'zi — tegilmagan edi, shuning uchun admin
+    kelajakda yana qisqa/bitta so'zli kalit so'z qo'shsa, xato qaytishi
+    muqarrar edi. Endi BARCHA kalit so'zlar shu bir xil, so'z-chegarali
+    yo'l orqali tekshiriladi — substring yonma-yo'li butunlay olib
+    tashlandi."""
+    words = kw.split()
+    return bool(words) and all(_stem_match(w, text_words) for w in words)
 
 
 def _stem_match(kw_word: str, text_words) -> bool:
@@ -542,7 +557,6 @@ def match_kb_service(text: str, ig_account_id: int):
         "SELECT * FROM kb_services WHERE ig_account_id=? ORDER BY id", (ig_account_id,)
     ).fetchall()
     conn.close()
-    normalized = _norm(text)
 
     # Bir nechta xizmat nomida uchraydigan so'zlar ("konsultatsiyasi", "uzi",
     # "tahlili") AJRATUVCHI emas — ular bo'yicha moslashtirilsa, mijoz "konsultatsiya
@@ -560,7 +574,7 @@ def match_kb_service(text: str, ig_account_id: int):
         #    qidiriladi.
         for kw in (service["keywords"] or "").split(","):
             kw = _norm(kw.strip())
-            if kw and kw in normalized:
+            if kw and _keyword_phrase_matches(kw, text_words):
                 return service
         # 2) Sinonim topilmasa, xizmat nomining AJRATUVCHI so'zlari bo'yicha
         #    (imlo xatolarini kechirib) qidiriladi.
@@ -616,7 +630,6 @@ def match_kb_doctor(text: str, ig_account_id: int):
         "SELECT * FROM kb_doctors WHERE ig_account_id=? ORDER BY id", (ig_account_id,)
     ).fetchall()
     conn.close()
-    normalized = _norm(text)
 
     # Ism "Familiya Ism — Mutaxassislik (Filial)" ko'rinishida saqlanadi.
     # Avtomatik moslashtirish FAQAT em-dashdan OLDINGI, haqiqiy ISM-FAMILIYA
@@ -640,7 +653,7 @@ def match_kb_doctor(text: str, ig_account_id: int):
     for doctor in doctors:
         for kw in (doctor["keywords"] or "").split(","):
             kw = _norm(kw.strip())
-            if kw and kw in normalized:
+            if kw and _keyword_phrase_matches(kw, text_words):
                 return doctor
         name_words = [
             w for w in _real_name_words(doctor["full_name"])
@@ -649,6 +662,67 @@ def match_kb_doctor(text: str, ig_account_id: int):
         if name_words and _words_match(name_words, text_words):
             return doctor
     return None
+
+
+# ---------- mijoz xabarini tasniflash (app.py'dan ko'chirilgan — Flask'ga
+# bog'liq emas, shuning uchun bu yerda, boshqa matn-moslashtirish
+# funksiyalari qatorida, Flask ilovasini import qilmasdan sinaladi) ----------
+
+# Taqqoslash _norm() orqali amalga oshadi: kirill lotinga o'giriladi va
+# apostroflar tushiriladi. Shuning uchun bu yerda faqat LOTIN ko'rinishlari
+# kerak — "Ассалому алейкум" ham shu ro'yxatga tushadi.
+GREETINGS = {
+    "salom", "salomlar", "assalom", "assalomu alaykum", "assalom alaykum",
+    "assalomu aleykum", "assalom aleykum", "assalomalaykum", "assalomaleykum",
+    "assalomu alaykum va rahmatullohi va barakatuh",
+    "hi", "hello", "hey",
+    # Ruscha salomlashishlar (transliteratsiyadan keyingi ko'rinishi)
+    "privet", "zdravstvuyte", "zdrastvuyte", "dobriy den", "dobriy vecher",
+}
+
+
+def is_reaction_only(text: str) -> bool:
+    """Mijoz xabari faqat emoji/stiker/belgilardan iborat bo'lsa True (masalan
+    '👏👏👏' yoki '❤️'). Bunday xabar savol emas — AI'ga "savolga javob
+    berolmadim, qo'ng'iroq qiling" deb yozdirish o'rinsiz bo'lardi, shuning
+    uchun bunday xabarlarga AI umuman aralashmaydi, operatorga qoldiriladi."""
+    stripped = text.strip()
+    return bool(stripped) and not any(ch.isalpha() for ch in stripped)
+
+
+def is_greeting_only(text: str) -> bool:
+    """Mijoz xabari faqat salomlashishdan iborat bo'lsa True. Bunday xabarlar
+    tuzilgan jadvallardagi (faktlar/xizmatlar/shifokorlar) hech biriga mos
+    kelmaydi, shuning uchun alohida, qotib qolgan (hardcoded) javob beramiz."""
+    normalized = _norm(text).strip().strip("!.,? ")
+    return normalized in GREETINGS
+
+
+# Faqat raqam, bo'shliq va +()- belgilaridan iborat, kamida 7 ta raqamli
+# xabar — mijoz ko'pincha shunchaki telefon raqamini yuboradi (operator
+# qo'ng'iroq qilishi uchun), savol sifatida emas.
+_PHONE_ONLY_RE = re.compile(r"^[\d\s+()\-]{6,20}$")
+
+
+def is_callback_request(text: str) -> bool:
+    """Mijoz BIZDAN unga qo'ng'iroq qilishni so'ragan holatni aniqlaydi:
+    "menga qo'ng'iroq qiling", "qaytib telefon qila olasizmi" yoki
+    shunchaki o'z telefon raqamini yuborgan bo'lsa (odatda shu kontekstda
+    — operator unga qo'ng'iroq qilishi uchun).
+
+    Bu MUHIM, chunki avval bunday holatda AI "siz BIZGA qo'ng'iroq qiling"
+    deb TESKARI javob berib yuborgan edi (haqiqiy production xatosi) —
+    mijoz allaqachon o'zi murojaat qilib, raqamini bergan, uni yana
+    qayergadir qo'ng'iroq qilishga yuborish noto'g'ri va asabiylantiradi."""
+    stripped = text.strip()
+    if _PHONE_ONLY_RE.match(stripped) and sum(ch.isdigit() for ch in stripped) >= 7:
+        return True
+    normalized = _norm(text)
+    # "ngiro" — "qo'ng'iroq"ning har xil yozilishidagi (rasmiy "qongiroq",
+    # norasmiy kirillcha "kungirok" va h.k.) umumiy o'zagi.
+    has_call_word = any(w in normalized for w in ("ngiro", "telefon", "chaqir"))
+    has_request = any(w in normalized for w in ("menga", "manga", "qayt"))
+    return has_call_word and has_request
 
 
 def list_ig_accounts():
