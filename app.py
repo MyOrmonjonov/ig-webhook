@@ -1687,8 +1687,11 @@ def api_create_kb_fact():
     keywords = (body.get("keywords") or "").strip()
     answer = (body.get("answer") or "").strip()
     account_id = resolve_account_from_body(body)
-    if not label or not keywords or not answer or not account_id:
-        return jsonify({"error": "label, keywords, answer, account — barchasi majburiy"}), 400
+    if not label or not answer or not account_id:
+        return jsonify({"error": "label, answer, account — majburiy"}), 400
+    # keywords ATAYLAB majburiy emas. Bo'sh qoldirilsa, fakt kalit so'z
+    # qatlamida ushlanmaydi va savol modelga boradi: model uni ma'no bo'yicha
+    # bog'laydi, javob matni esa baribir shu faktdan olinadi.
     if not can_manage_account_settings(account_id):
         return jsonify({"error": "Ruxsat yo'q"}), 403
     fact_id = db.add_kb_fact(label, keywords, answer, account_id)
@@ -1705,8 +1708,8 @@ def api_update_kb_fact(fact_id: int):
     label = (body.get("label") or "").strip()
     keywords = (body.get("keywords") or "").strip()
     answer = (body.get("answer") or "").strip()
-    if not label or not keywords or not answer:
-        return jsonify({"error": "label, keywords, answer — barchasi majburiy"}), 400
+    if not label or not answer:
+        return jsonify({"error": "label, answer — majburiy"}), 400
     db.update_kb_fact(fact_id, label, keywords, answer)
     return jsonify({"status": "saved"})
 

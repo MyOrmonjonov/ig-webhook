@@ -20,7 +20,7 @@ export function javobsiz(P) {
 
   function karta(s) {
     const och = S.och === s.norm_text, id = h(s.norm_text);
-    return `<article class="jsz"><div class="qat">${tok(s.resolved ? 'yopiq' : 'yangi')}<h3>${h(s.sample_text)}</h3><p>${s.occurrences} marta soʻralgan, oxirgisi ${oldin(vaqt(s.last_seen))}</p>${s.resolved ? `<button class="tug sokin" type="button" data-a="jz-qayt" data-id="${id}">Qayta ochish</button>` : `<button class="tug ${och ? 'sokin' : 'kob'}" type="button" data-a="jz-och" data-id="${id}" aria-expanded="${och}">${och ? 'Yigʻish' : 'Javob yozish'}</button>`}</div>${och && !s.resolved ? `<form data-jz="${id}"><div><label class="nm" for="jz-j">AI beradigan javob</label><textarea class="mat" id="jz-j" name="answer" rows="3" required></textarea></div><div><label class="nm" for="jz-k">Kalit soʻzlar, vergul bilan</label><textarea class="mat" id="jz-k" name="keywords" rows="3" placeholder="Shu soʻzlar uchrasa, AI yuqoridagi javobni beradi" required></textarea></div><div class="tugs"><button class="tug kob">Bazaga qoʻshish va yopish</button><button class="tug sokin" type="button" data-a="jz-yoq" data-id="${id}">Javob kerak emas</button></div></form>` : ''}</article>`;
+    return `<article class="jsz"><div class="qat">${tok(s.resolved ? 'yopiq' : 'yangi')}<h3>${h(s.sample_text)}</h3><p>${s.occurrences} marta soʻralgan, oxirgisi ${oldin(vaqt(s.last_seen))}</p>${s.resolved ? `<button class="tug sokin" type="button" data-a="jz-qayt" data-id="${id}">Qayta ochish</button>` : `<button class="tug ${och ? 'sokin' : 'kob'}" type="button" data-a="jz-och" data-id="${id}" aria-expanded="${och}">${och ? 'Yigʻish' : 'Javob yozish'}</button>`}</div>${och && !s.resolved ? `<form data-jz="${id}"><div><label class="nm" for="jz-j">AI beradigan javob</label><textarea class="mat" id="jz-j" name="answer" rows="3" required></textarea></div><div class="tugs"><button class="tug kob">Bazaga qoʻshish va yopish</button><button class="tug sokin" type="button" data-a="jz-yoq" data-id="${id}">Javob kerak emas</button></div></form>` : ''}</article>`;
   }
   function chiz() {
     const ochiq = (L || []).filter(s => !s.resolved), savol = ochiq.filter(s => !savolEmas(s.sample_text)), emas = ochiq.filter(s => savolEmas(s.sample_text)), hal = (L || []).filter(s => s.resolved);
@@ -48,7 +48,7 @@ export function javobsiz(P) {
     async yubor(f) {
       const id = f.dataset.jz; if (!id) return; const s = top(id), a = akk(), d = Object.fromEntries(new FormData(f)), t = $('.tug.kob', f); t.disabled = true;
       try {
-        await yoz('/settings/kb-facts', { label: s.sample_text.slice(0, 80), keywords: d.keywords.trim(), answer: d.answer.trim(), account: a }); await hal(id); bazaOl(a, true).catch(() => { });
+        await yoz('/settings/kb-facts', { label: s.sample_text.slice(0, 80), keywords: '',  // bo'sh: fakt modelga boradi, savolni ma'no bo'yicha bog'laydi answer: d.answer.trim(), account: a }); await hal(id); bazaOl(a, true).catch(() => { });
         $('.tok', f.parentNode).dataset.h = 'javob'; S.och = null; xabar('Bazaga qoʻshildi, endi AI oʻzi javob beradi'); setTimeout(() => yangila().catch(() => { }), 720);
       } catch (x) { t.disabled = false; xabar('Saqlanmadi. ' + x.message, 'xato'); }
     }
