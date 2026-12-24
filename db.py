@@ -487,6 +487,12 @@ MIGRATIONS = [
     # butunlay jim turishni xohlashi mumkin (operator qo'lda ko'rib chiqadi).
     # 0 (standart) — eski xatti-harakat, fallback matn yuboriladi.
     "ALTER TABLE ig_accounts ADD COLUMN silent_on_unknown INTEGER NOT NULL DEFAULT 0",
+    # Mijoz qo'ng'iroq so'raganda (yoki telefon raqamini yuborganda) beriladigan
+    # javob. Ilgari u kodga qotib yozilgan edi ("Operatorlarimiz qo'ng'iroq
+    # qilishadi") — operatori YO'Q akkauntlar uchun bu bajarilmaydigan va'da
+    # bo'lib qolardi. Endi har bir akkaunt o'zi belgilaydi; bo'sh bo'lsa
+    # avvalgi standart matn ishlatiladi.
+    "ALTER TABLE ig_accounts ADD COLUMN callback_reply TEXT",
     # Kalit so'z qidiruvi hech narsa topmaganda ishlatiladigan yo'lni tanlaydi.
     # 0 (standart) — eski yo'l: model bilim bazasini o'qib, javob MATNINI
     # o'zi yozadi. Bu yo'l real production'da o'ylab topilgan javoblarga olib

@@ -1,7 +1,7 @@
 # Yangi dizayn
 
-Kirish sahifasi (3D minora) va operator panelining yangi ko'rinishi. Backend
-o'zgarmagan: route'lar, ruxsatlar, API va baza eskisidek.
+Kirish sahifasi (3D minora) va operator panelining yangi ko'rinishi. Eski
+sahifalarning API'si va bazasi bilan ishlaydi.
 
 ## Qanday ulangan
 
@@ -10,8 +10,10 @@ o'zgarmagan: route'lar, ruxsatlar, API va baza eskisidek.
   boshqalar o'sha yerdan topiladi, eski `templates/*.html` joyida turibdi.
 - Hamma sahifa bitta shablon: `templates/dizayn/_sayt.html`. Qaysi bo'lim
   ochilishini `bolim` aytadi.
-- Menyu va tugmalar foydalanuvchining ruxsatiga qarab chiqadi: `app.py` dagi
-  `dizayn_menyusi()`. Bu faqat ko'rinish, haqiqiy tekshiruv route'larda.
+- Menyu va tugmalar foydalanuvchining roliga qarab chiqadi: `app.py` dagi
+  `dizayn_menyusi()`. Platforma admini hammasini, klinika egasi (`owner`)
+  "Operatorlar"dan tashqari hammasini, oddiy operator faqat Inbox'ni ko'radi.
+  Bu faqat ko'rinish, haqiqiy tekshiruv route'larda.
 - Fayllar `/dizayn/<deploy belgisi>/...` manzilidan olinadi (`dizayn_fayli()`).
   Belgi har deploy'da yangi, shuning uchun brauzer keshida eskisi qolib ketmaydi.
 - Yangi API bitta: `POST /settings/kb-test` ("Savolni sinab ko'ring" oynasi).
@@ -49,5 +51,5 @@ o'zi. Ularni qayta chizmang va soddalashtirmang.
 - Operator javobidan AI o'zi fakt o'rgansa (`auto_learn_fact_from_reply()`),
   Inbox buni javob ostida ko'rsatadi: "Ko'rib chiqish" va "O'rganmasin".
 - Yangi sahifa qo'shilsa: `templates/dizayn/` ga bir qatorlik shablon,
-  `app.py` dagi `dizayn_menyusi()` ga ruxsati, `panel.js` dagi `NAV` va
-  `BOLIM` ga nomi va manzili.
+  `app.py` dagi `DIZAYN_BOLIMLARI` ga manzili (faqat platforma admini ko'rsa,
+  `DIZAYN_FAQAT_ADMIN` ga ham), `panel.js` dagi `NAV` va `BOLIM` ga nomi.

@@ -16,11 +16,11 @@ export const YOLLAR = Object.fromEntries(NAV.map(n => [n[1], n[0]]));
 const BITTA = ['bilim', 'ai', 'javobsiz', 'sharhlar'];                              // bularda "barcha akkauntlar" boʻlmaydi: har akkauntniki alohida
 
 /* Huquqlar serverdan keladi (app.py: dizayn_menyusi). Bu faqat koʻrinish, ruxsatni har soʻrovda serverning oʻzi tekshiradi.
-   rahbar: statistika, operatorlar, sinxronlash. boshqaruv: bilim bazasi va AI. platforma: hamma klinikaga taalluqli sozlamalar. */
+   rahbar: sinxronlash, shikoyat belgilari. baza: Inbox dagi tayyor javoblar va AI oʻrgangan javobni tuzatish. platforma: hamma klinikaga taalluqli sozlamalar. */
 export function panel({ root, sahna, ism, bor, huquq, ot }) {
   const nav = NAV.filter(n => bor.includes(n[0])), sigadi = nav.length < 5, ochilgan = {}; let joriy = null;
   const P = {
-    ish: null, kor: '', sahna, ism, rahbar: huquq.includes('rahbar'), boshqaruv: huquq.includes('boshqaruv'), platforma: huquq.includes('platforma'), akk: eslab('inbox_account'), AKK: [], sla: 0, tayyor: null,
+    ish: null, kor: '', sahna, ism, rahbar: huquq.includes('rahbar'), baza: huquq.includes('baza'), platforma: huquq.includes('platforma'), akk: eslab('inbox_account'), AKK: [], sla: 0, tayyor: null,
     bitta: () => P.akk || String(P.AKK[0]?.id || ''), akkTanla, chaqiruv, aloqa,
     qayta() { boshla(); const k = P.kor; P.kor = ''; api.och(k); }
   };

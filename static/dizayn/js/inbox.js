@@ -162,7 +162,7 @@ export function inbox(P) {
   }
   /* Bilim bazasidagi tayyor javoblar. Baza ochilmagan operatorda bu qator chiqmaydi. */
   async function tezkor() {
-    const s = topS(S.sel); if (!P.boshqaruv || !s) return;
+    const s = topS(S.sel); if (!P.baza || !s) return;
     let b; try { b = await bazaOl(s.akk); } catch { return; } const el = $('.tez', ish()); if (!el || S.sel !== s.id) return;
     const m = nrm(oxMijoz()?.text || s.oxMatn), mos = f => kalitlar(f.keywords).concat(f.label).filter(k => { const n = nrm(k); return n.length > 2 && m.includes(n); }).length;
     el.innerHTML = b.fakt.map(f => [mos(f), f]).sort((x, y) => y[0] - x[0]).slice(0, 8).map(([, f]) => `<button type="button" data-a="qoy" data-id="${f.id}">${h(f.label)}</button>`).join(''); chizYoz();
@@ -171,7 +171,7 @@ export function inbox(P) {
     const s = topS(S.sel), t = $('#javob-m', ish()), tug = $('#yoz .tug', ish()), v = t.value.trim(); if (!s || S.ketyapti) return; if (!v) return t.focus();
     S.ketyapti = true; tug.disabled = true; $('span', tug).textContent = 'Yuborilmoqda';
     try {
-      const soragan = s.ai && P.boshqaruv; await yoz(`/conversations/${s.id}/reply`, { text: v });
+      const soragan = s.ai && P.baza; await yoz(`/conversations/${s.id}/reply`, { text: v });
       S.qor[s.id] = ''; if (S.sel === s.id) t.value = ''; s.hol = 'javob'; s.ai = false; s.birinchi ||= new Date();
       if (S.sel === s.id) { chizBosh(); await xabOl(true); if (soragan) organdimi(s, v); }
       xabar(`Javob yuborildi: ${s.ism}`); royxatOl(); P.chaqiruv();

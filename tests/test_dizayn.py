@@ -103,13 +103,22 @@ class DizaynTestCase(unittest.TestCase):
     # --- ruxsatlar ----------------------------------------------------------
     def test_har_kimga_oz_menyusi(self):
         for nom, rol, bolimlar, huquqlar in (
-            ("platforma", "admin", HAMMASI, "rahbar boshqaruv platforma"),
-            ("ega", "owner", HAMMASI, "rahbar boshqaruv"),
-            ("bogliq", "operator", "inbox bilim ai javobsiz sharhlar", "boshqaruv"),
-            ("erkin", "operator", "inbox sharhlar", ""),
+            ("platforma", "admin", HAMMASI, "rahbar baza platforma"),
+            ("ega", "owner", HAMMASI.replace(" operatorlar", ""), "rahbar baza"),
+            ("bogliq", "operator", "inbox", "baza"),  # akkauntga mahkamlangan, lekin egasi emas
+            ("erkin", "operator", "inbox", ""),
         ):
             with self.subTest(nom):
                 self.assertEqual(self.sahifa(self.kir(nom)), ("inbox", rol, bolimlar, huquqlar))
+
+    def test_oddiy_operatorga_boshqaruv_sahifalari_yopiq(self):
+        for nom in ("bogliq", "erkin"):
+            c = self.kir(nom)
+            for yol in ("/kb", "/ai", "/unanswered", "/reviews", "/stats"):
+                with self.subTest(nom=nom, yol=yol):
+                    r = c.get(yol)
+                    self.assertEqual((r.status_code, r.headers.get("Location")), (302, "/"))
+            self.assertEqual(c.get("/users").status_code, 403)
 
     def test_menyudagi_har_bir_sahifa_va_uning_apisi_ochiladi(self):
         yollar = {
@@ -122,12 +131,20 @@ class DizaynTestCase(unittest.TestCase):
             c = self.kir(nom)
             menyu = self.sahifa(c)[2].split()
             for bolim, (yol, api) in yollar.items():
-                with self.subTest(nom=nom, bolim=bolim):
-                    if bolim in menyu:
+                if bolim in menyu:
+                    with self.subTest(nom=nom, bolim=bolim):
                         self.assertEqual(self.sahifa(c, yol)[0], bolim)
                         self.assertEqual(c.get(api.format(self.akk)).status_code, 200)
-                    else:
-                        self.assertEqual(c.get(api.format(self.akk)).status_code, 403)
+
+    def test_inboxdagi_tayyor_javoblar_baza_huquqi_bilan_bir_xil(self):
+        # data-huquq'da "baza" bo'lsa, Inbox bilim bazasini so'raydi — server ham ochiq bo'lishi kerak
+        for nom in ("platforma", "ega", "bogliq", "erkin"):
+            c = self.kir(nom)
+            with self.subTest(nom):
+                ochiq = "baza" in self.sahifa(c)[3].split()
+                for tur in ("facts", "services", "doctors"):
+                    r = c.get(f"/settings/kb-{tur}?account={self.akk}")
+                    self.assertEqual(r.status_code, 200 if ochiq else 403)
 
     # --- "Savolni sinab ko'ring" ----------------------------------------------
     def haqiqiy_javob(self, matn):
@@ -147,7 +164,7 @@ class DizaynTestCase(unittest.TestCase):
             "Qachon ochiqsizlar, ish vaqti qanday?", "EKG qancha turadi", "уйга ҳамшира чақирса бўладими",
             "EKG va uyga hamshira narxi", "nevrolog bormi", "Assalomu alaykum", "👏👏👏", "998901234567",
             "Kosmosga uchasizlarmi", "Скажите, вы летаете в космос", "Qabulga yozilmoqchiman",
-            "Menda allergiya bor, xavfli emasmi", "Shunchaki gapirdim",
+            "Menda allergiya bor, xavfli emasmi", "Shunchaki gapirdim", "qo'ng'iroq qilib yuboring",
         ]
 
         def llm_javobi(tizim, matn, *a, **k):
@@ -159,7 +176,8 @@ class DizaynTestCase(unittest.TestCase):
             for dvigatel in (0, 1):
                 for jim in (0, 1):
                     for llm_bor in (False, True):
-                        self.sozla(use_selector_engine=dvigatel, silent_on_unknown=jim)
+                        self.sozla(use_selector_engine=dvigatel, silent_on_unknown=jim,
+                                   callback_reply="Raqamingizni qoldiring." if jim else None)
                         with mock.patch.object(asosiy.llm, "enabled", lambda *a, _bor=llm_bor: _bor), \
                                 mock.patch.object(asosiy.llm, "chat_json", llm_javobi):
                             for matn in savollar:
@@ -168,7 +186,7 @@ class DizaynTestCase(unittest.TestCase):
                                     self.assertEqual((r["answer"], r["to_operator"]), self.haqiqiy_javob(matn))
                                     self.assertTrue(r["source"])
         finally:
-            self.sozla(use_selector_engine=0, silent_on_unknown=0)
+            self.sozla(use_selector_engine=0, silent_on_unknown=0, callback_reply=None)
 
     def test_sinov_oynasi_bazaga_yozmaydi(self):
         def soni():
