@@ -233,7 +233,8 @@ def api_kb_test():
     if is_greeting_only(text):
         return natija((account["greeting_reply"] or "").strip() or DEFAULT_GREETING_REPLY, "Salomlashish matni")
     if is_callback_request(text):
-        return natija(DEFAULT_CALLBACK_REPLY, "Mijoz qo'ng'iroq so'ragan", True)
+        return natija((account["callback_reply"] or "").strip() or DEFAULT_CALLBACK_REPLY,
+                      "Mijoz qo'ng'iroq so'ragan", True)
 
     # Mijoz bir xabarda bir nechta xizmat nomini aytishi mumkin — try_ai_auto_reply()
     # dagidek HAMMASI haqida javob beriladi, faqat birinchisi emas.
@@ -1037,7 +1038,11 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
         # belgilaymiz — bu AI hal qila olmaydigan, haqiqatan odam qo'ng'iroq
         # qilishi kerak bo'lgan holat.
         is_callback = True
-        answer = DEFAULT_CALLBACK_REPLY
+        # Akkauntda operator bo'lmasligi mumkin (masalan yakka shifokor
+        # akkaunti) — unda "operatorlarimiz qo'ng'iroq qilishadi" deyish
+        # bajarilmaydigan va'da bo'lib qoladi. Shuning uchun matn akkaunt
+        # bo'yicha sozlanadi; bo'sh bo'lsa avvalgi standart ishlatiladi.
+        answer = (account["callback_reply"] or "").strip() or DEFAULT_CALLBACK_REPLY
     elif service_match:
         # Mijoz BIR XABARDA bir nechta xizmat nomini aytishi mumkin
         # (masalan "Implant S/t va sirkoniy qoplama qancha turadi?") —
