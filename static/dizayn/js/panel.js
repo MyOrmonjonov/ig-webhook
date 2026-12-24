@@ -90,9 +90,32 @@ export function panel({ root, sahna, ism, rol, bor, ot }) {
   root.addEventListener('focusin', e => { const m = e.target.closest('[data-m]'); if (m && m.matches(':focus-visible')) { const r = m.getBoundingClientRect(); kors(m, r.x + r.width / 2, r.y + r.height * .3); } else yashir(); });
   root.addEventListener('pointerleave', yashir); root.addEventListener('scroll', yashir, { capture: true, passive: true });
 
+  /* Yon-tomonga suriladigan qatorlar (kanal tugmalari, post kartochkalari).
+     Ikki narsa: sichqoncha gʻildiragi ularni suradi (aks holda gʻildirak
+     butun roʻyxatni suradi, qator esa joyida qoladi) va oxiriga yetganda
+     oʻng chetdagi soʻnish olib tashlanadi. Hodisa hujjat darajasida
+     ushlanadi, shuning uchun qator qayta chizilganda qayta ulash shart emas. */
+  function surish() {
+    const qator = e => e.target.closest?.('.kanal, .postlar');
+    document.addEventListener('wheel', e => {
+      const q = qator(e);
+      if (!q || e.deltaX || !e.deltaY) return;
+      if (q.scrollWidth <= q.clientWidth) return;
+      q.scrollLeft += e.deltaY;
+      e.preventDefault();
+    }, { passive: false });
+    const belgi = q => {
+      const oxiri = q.scrollLeft + q.clientWidth >= q.scrollWidth - 2;
+      oxiri ? q.setAttribute('data-oxiri', '') : q.removeAttribute('data-oxiri');
+    };
+    document.addEventListener('scroll', e => { const q = qator(e); if (q) belgi(q); }, true);
+    new MutationObserver(() => $$('.kanal, .postlar', root).forEach(belgi))
+      .observe(root, { childList: true, subtree: true });
+  }
+
   const api = {
     och(k, yangi) {
-      if (!P.ish) { qobiq(); boshla(); chaqiruv(); takror(chaqiruv, 8000, true); }
+      if (!P.ish) { qobiq(); surish(); boshla(); chaqiruv(); takror(chaqiruv, 8000, true); }
       if (P.kor === k && !yangi) return joriy.yana?.();
       joriy?.yop?.(); P.kor = k; if ($('#oyna').open) $('#oyna').close(); yashir(); sahna.qayt(); P.ish.scrollTop = 0; chizAkk(); sarlavha();
       $$('.yon nav a', root).forEach(a => a.dataset.b === k ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));

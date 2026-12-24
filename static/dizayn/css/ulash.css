@@ -59,3 +59,30 @@ tr.top{animation:chaq 1.6s}
 @media(max-width:1120px){.kpi.ikki{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi.ikki div:first-child{grid-column:auto;border-bottom:0}.kpi.ikki div:nth-child(even){padding-left:20px;border-left:1px solid var(--chiz)}.kpi.ikki div:nth-child(odd){padding-left:0;border-left:0}.kpi.ikki div:nth-child(n+3){border-top:1px solid var(--chiz)}}
 @media(max-width:880px){.yon nav.oz{grid-template-columns:repeat(2,minmax(0,1fr))}.tuy{min-height:64px}}
 @media(max-width:640px){.kpi.ikki b,.kpi.ikki div:first-child b{font-size:25px}.kpi b.uzun,.kpi.ikki div:first-child b.uzun{font-size:20px}.stack td>div:not(.ama){text-align:right}.stack td[data-l="Xizmat"],.stack td[data-l="Shifokor"],.stack td[data-l="Nima degan"]{display:block;text-align:left}.stack td[data-l="Xizmat"]::before,.stack td[data-l="Shifokor"]::before{display:none}.stack td[data-l="Xizmat"]>div,.stack td[data-l="Shifokor"]>div,.stack td[data-l="Nima degan"]>div{text-align:left}#brx td.r{max-width:none}}
+
+/* Yon-tomonga suriladigan qatorlar: kanal tugmalari va post kartochkalari.
+   Ikkalasida ham overflow-x:auto bor edi, lekin scrollbar-width:none bilan
+   birga — ya'ni surish MUMKIN edi, lekin buni bilish mumkin emas edi: chetdagi
+   element kesilib turadi va hech qanday belgi yo'q. Endi ingichka chiziq
+   ko'rinadi va o'ng chekkada so'nish bor, demak davomi borligi bilinadi. */
+.kanal, .postlar{
+  scrollbar-width: thin;
+  scrollbar-color: var(--chiz) transparent;
+  scroll-behavior: smooth;
+  /* O'ng chetda so'nish — davomi borligining belgisi. */
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.kanal::-webkit-scrollbar, .postlar::-webkit-scrollbar{ height: 6px; }
+.kanal::-webkit-scrollbar-thumb, .postlar::-webkit-scrollbar-thumb{
+  background: var(--chiz); border-radius: 3px;
+}
+.kanal::-webkit-scrollbar-thumb:hover, .postlar::-webkit-scrollbar-thumb:hover{
+  background: var(--matn3);
+}
+/* Oxirigacha surilganda so'nish kerak emas — aks holda oxirgi element
+   doim xira ko'rinib turadi. */
+.kanal[data-oxiri], .postlar[data-oxiri]{
+  -webkit-mask-image: none;
+  mask-image: none;
+}
