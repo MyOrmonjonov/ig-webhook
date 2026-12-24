@@ -1,0 +1,106 @@
+{#- Yangi dizayn: kirish sahifasi va operator paneli bitta shablonda.
+    `bolim` berilmasa kirish sahifasi, berilsa panelning oʻsha boʻlimi ochiladi.
+    Koʻrinish: /static/dizayn/css/sayt.css, 3D sahna: /static/dizayn/js/minora.js -#}
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<title>Ijtimoiy Javob Markazi</title>
+<meta name="description" content="Izoh, Direct, hikoya va WhatsApp xabarlari bitta oynada. AI bilim bazasidan javob beradi, topolmasa suhbatni operatorga uzatadi.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1a3cb4">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232449c8'/%3E%3Cpath d='M6 27C6 14 13 12 16 5c3 7 10 9 10 22z' fill='%23fff'/%3E%3Cpath d='M12.5 27c0-5 2.2-6 3.5-10 1.3 4 3.5 5 3.5 10z' fill='%23ffb21f'/%3E%3C/svg%3E">
+<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="preload" href="/static/dizayn/fonts/commissioner-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/dizayn/css/sayt.css">
+<link rel="stylesheet" href="/static/dizayn/css/ulash.css">
+</head>
+<body{% if bolim %} data-bolim="{{ bolim }}" data-rol="{{ role }}" data-ism="{{ username }}" data-bor="{{ dizayn_bolimlar }}"{% elif error %} class="kir-ochiq"{% endif %}>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="puf" viewBox="0 0 24 21"><path d="M1.1 9.66C1.10 10.56 1.12 11.69 1.18 12.38C1.24 13.07 1.38 13.02 1.44 13.82C1.50 14.62 1.59 16.28 1.52 17.18C1.45 18.08 1.00 18.71 1.0 19.21C1.00 19.71 1.26 20.05 1.52 20.19C1.78 20.33 2.02 20.29 2.57 20.06C3.11 19.83 4.09 19.15 4.79 18.82C5.49 18.49 6.15 18.15 6.79 18.06C7.43 17.97 7.73 18.22 8.61 18.26C9.49 18.30 10.91 18.33 12.05 18.33C13.20 18.33 14.60 18.30 15.48 18.26C16.36 18.22 16.77 18.15 17.31 18.06C17.85 17.97 18.30 17.85 18.73 17.72C19.16 17.59 19.55 17.43 19.91 17.25C20.27 17.07 20.58 16.87 20.87 16.64C21.16 16.41 21.41 16.16 21.64 15.88C21.87 15.60 22.07 15.29 22.24 14.95C22.41 14.61 22.55 14.25 22.66 13.82C22.77 13.39 22.86 13.07 22.92 12.38C22.98 11.69 23.00 10.56 23.0 9.66C23.00 8.76 22.98 7.64 22.92 6.95C22.86 6.26 22.77 5.93 22.66 5.5C22.55 5.07 22.41 4.71 22.24 4.37C22.07 4.03 21.87 3.73 21.64 3.45C21.41 3.17 21.16 2.92 20.87 2.69C20.58 2.46 20.27 2.25 19.91 2.07C19.55 1.89 19.16 1.73 18.73 1.6C18.30 1.47 17.85 1.36 17.31 1.27C16.77 1.18 16.36 1.11 15.48 1.07C14.60 1.03 13.20 1.00 12.05 1.0C10.91 1.00 9.49 1.03 8.61 1.07C7.73 1.11 7.33 1.18 6.79 1.27C6.25 1.36 5.79 1.47 5.36 1.6C4.93 1.73 4.55 1.89 4.19 2.07C3.84 2.25 3.52 2.46 3.23 2.69C2.94 2.92 2.69 3.17 2.46 3.45C2.23 3.73 2.03 4.03 1.86 4.37C1.69 4.71 1.55 5.07 1.44 5.5C1.33 5.93 1.24 6.26 1.18 6.95C1.12 7.64 1.10 8.76 1.1 9.66Z"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13h5l1.6 3h4.8L16 13h5M5.6 5h12.8L21 13v5.2a.8.8 0 0 1-.8.8H3.8a.8.8 0 0 1-.8-.8V13z"/></symbol>
+    <symbol id="i-baza" viewBox="0 0 24 24"><path d="M4.8 3.5h14.4A1.3 1.3 0 0 1 20.5 4.8v14.4a1.3 1.3 0 0 1-1.3 1.3H4.8a1.3 1.3 0 0 1-1.3-1.3V4.8A1.3 1.3 0 0 1 4.8 3.5zM3.5 9.2h17M3.5 14.8h17M10.5 6.4h3M10.5 12h3M10.5 17.6h3"/></symbol>
+    <symbol id="i-ai" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><ellipse cx="12" cy="12" rx="8.6" ry="3.3" transform="rotate(-32 12 12)"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-savol" viewBox="0 0 24 24"><path d="M5.5 4h13A2.5 2.5 0 0 1 21 6.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.6 3.6V17A2.5 2.5 0 0 1 3 14.5v-8A2.5 2.5 0 0 1 5.5 4z"/><path d="M9.9 8.6a2.2 2.2 0 1 1 3.2 2c-.8.4-1.1.8-1.1 1.5M12 14.2v.01"/></symbol>
+    <symbol id="i-sharh" viewBox="0 0 24 24"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z"/></symbol>
+    <symbol id="i-oper" viewBox="0 0 24 24"><circle cx="9" cy="8.2" r="3.7"/><path d="M2.8 19.5c.5-3.6 3-5.5 6.2-5.5s5.7 1.9 6.2 5.5M15.8 4.9a3.6 3.6 0 0 1 0 6.7M18 14.7c1.8.7 2.9 2.3 3.2 4.6"/></symbol>
+    <symbol id="i-stat" viewBox="0 0 24 24"><path d="M4 20V11M9.3 20V4.5M14.7 20v-6.5M20 20V8"/></symbol>
+    <symbol id="i-izoh" viewBox="0 0 24 24"><path d="M12 4c5 0 9 3.1 9 7.2s-4 7.2-9 7.2c-.9 0-1.8-.1-2.7-.3L5 20.5l.9-3.7C4.1 15.4 3 13.4 3 11.2 3 7.1 7 4 12 4z"/></symbol>
+    <symbol id="i-dm" viewBox="0 0 24 24"><path d="M20.8 3.4 3.3 9.3l7 3.9 3.9 7zM10.3 13.2l5-4.9"/></symbol>
+    <symbol id="i-hikoya" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.7" stroke-dasharray="6.8 2.3"/><circle cx="12" cy="12" r="4.2"/></symbol>
+    <symbol id="i-wa" viewBox="0 0 24 24"><path d="M12 3.3a8.6 8.6 0 0 1 0 17.2c-1.5 0-2.9-.4-4.2-1.1l-4.2 1.2 1.2-4.1A8.6 8.6 0 0 1 12 3.3z"/><path d="M9 8.3c-.6 1.1.1 3 1.7 4.6s3.5 2.3 4.6 1.7l.4-1.4-1.9-.9-.9.8c-1-.4-1.9-1.3-2.3-2.3l.8-.9-.9-1.9z"/></symbol>
+    <symbol id="i-qidir" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.6"/><path d="m15.7 15.7 4.8 4.8"/></symbol>
+    <symbol id="i-tek" viewBox="0 0 24 24"><path d="m5 12.5 4.6 4.6L19.5 7"/></symbol>
+    <symbol id="i-soat" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.2V12l3.2 2"/></symbol>
+    <symbol id="i-yop" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-oy" viewBox="0 0 24 24"><path d="M20 14.3A8.4 8.4 0 0 1 9.7 4a8.4 8.4 0 1 0 10.3 10.3z"/></symbol>
+    <symbol id="i-chiq" viewBox="0 0 24 24"><path d="M10 4H5.2A1.2 1.2 0 0 0 4 5.2v13.6A1.2 1.2 0 0 0 5.2 20H10M15 7.5l4.5 4.5-4.5 4.5M19.5 12H9.5"/></symbol>
+    <symbol id="i-past" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
+    <symbol id="i-orqa" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+    <symbol id="i-pastga" viewBox="0 0 24 24"><path d="M12 4.5v15M5.8 13.3 12 19.5l6.2-6.2"/></symbol>
+    <symbol id="i-tahrir" viewBox="0 0 24 24"><path d="M4.5 19.5l.8-3.9L16 4.9a1.7 1.7 0 0 1 2.4 0l.7.7a1.7 1.7 0 0 1 0 2.4L8.4 18.7zM14 7l3 3"/></symbol>
+    <symbol id="i-ochir" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.8 12.2h9.4L17.5 7M10 10.5v5.5M14 10.5v5.5"/></symbol>
+    <symbol id="i-yana" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-qalqon" viewBox="0 0 24 24"><path d="M12 3.3 5 6v5.3c0 4.3 2.9 7.7 7 9.4 4.1-1.7 7-5.1 7-9.4V6z"/><path d="m9 11.8 2.2 2.2 4-4.2"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M3.5 17.5h17M5 14.5a7 7 0 0 1 14 0zM12 7.5V5M10.2 5h3.6"/></symbol>
+    <symbol id="i-sinx" viewBox="0 0 24 24"><path d="M19.6 9.5A8.2 8.2 0 0 0 5 8.3M4.4 14.5A8.2 8.2 0 0 0 19 15.7M4.6 4.2v4.3h4.3M19.4 19.8v-4.3h-4.3"/></symbol>
+    <symbol id="i-nusxa" viewBox="0 0 24 24"><path d="M9.3 8h9.4A1.3 1.3 0 0 1 20 9.3v9.4a1.3 1.3 0 0 1-1.3 1.3H9.3A1.3 1.3 0 0 1 8 18.7V9.3A1.3 1.3 0 0 1 9.3 8z"/><path d="M16 8V5.3A1.3 1.3 0 0 0 14.7 4H5.3A1.3 1.3 0 0 0 4 5.3v9.4A1.3 1.3 0 0 0 5.3 16H8"/></symbol>
+    <symbol id="i-tashqi" viewBox="0 0 24 24"><path d="M14 4.5h5.5V10M19.5 4.5 11 13M17.5 13.5v5A1.5 1.5 0 0 1 16 20H5.5A1.5 1.5 0 0 1 4 18.5V8a1.5 1.5 0 0 1 1.5-1.5h5"/></symbol>
+    <pattern id="ravoq" width="32" height="26" patternUnits="userSpaceOnUse"><path d="M3 26C3 14 11 13 16 3c5 10 13 11 13 23z" fill="#2449c8"/><path d="M12.3 26c0-4.5 2.4-5.5 3.7-9.5 1.3 4 3.7 5 3.7 9.5z" fill="#fff"/><circle cx="0" cy="7" r="2.3" fill="#00938c"/><circle cx="32" cy="7" r="2.3" fill="#00938c"/></pattern>
+  </defs>
+</svg>
+
+{% if not bolim -%}
+<!-- ============ KIRISH SAHIFASI ============ -->
+<div id="sayt">
+  <div id="osmon"><picture><source media="(max-aspect-ratio:92/100)" srcset="/static/dizayn/assets/poster-tik.webp"><img id="poster" src="/static/dizayn/assets/poster.webp" alt=""></picture><canvas id="sahna" aria-hidden="true"></canvas></div>
+  <div id="belgilar" aria-hidden="true"></div>
+
+  <header class="bosh">
+    <a class="nom" href="#bosh"><svg class="tamga" viewBox="0 0 24 21"><use href="#puf"/><text x="12" y="12.6">IJ</text></svg><span>Ijtimoiy Javob Markazi</span></a>
+    <nav aria-label="Sayt"><a href="#kanallar">Qanday ishlaydi</a><a href="#soatlar">Statistika</a><button class="tug oq" type="button" data-kir>Kirish</button></nav>
+  </header>
+
+  <main>
+    <section class="q q0" id="bosh">
+      <div class="matn">
+        <h1>Har bir savol oʻz javobini topadi</h1>
+        <p>Izoh, Direct, hikoya va WhatsApp xabarlari bitta oynaga tushadi. AI bilim bazangizdan javob beradi, topolmasa suhbatni operatorga uzatadi.</p>
+        <div class="tugmalar"><button class="tug oq faqat-tor" type="button" data-kir>Kirish</button><a class="ergash" href="#kanallar">Bitta savol ortidan yuring<svg class="ik"><use href="#i-pastga"/></svg></a></div>
+      </div>
+      <form class="plita" id="kir" method="post" action="/login" aria-labelledby="kir-nom">
+        <svg class="hoshiya" aria-hidden="true"><rect width="100%" height="26" fill="url(#ravoq)"/></svg>
+        <button class="yopgich" type="button" data-yop aria-label="Yopish"><svg class="ik"><use href="#i-yop"/></svg></button>
+        <h2 id="kir-nom">{{ "Birinchi admin hisobini yarating" if first_run else "Tizimga kirish" }}</h2>
+        {% if first_run %}<p class="kichik">Tizimda hali hisob yoʻq. Shu yerga yozgan nom va parol bilan admin hisobi ochiladi.</p>{% endif %}
+        <p class="kir-xato" id="kir-xato" role="alert"{% if not error %} hidden{% endif %}>{{ error or "" }}</p>
+        <label for="login">Foydalanuvchi nomi</label><input id="login" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        <label for="belgi">Parol</label><input id="belgi" name="password" type="password" autocomplete="{{ 'new-password' if first_run else 'current-password' }}" minlength="6" required>
+        <button class="tug kob" type="submit">{{ "Admin hisobini ochish" if first_run else "Kirish" }}</button>
+      </form>
+    </section>
+
+    <section class="q" id="kanallar"><div class="matn"><h2>Toʻrt kanalni birdan tinglaydi</h2><p>Mijoz post ostiga izoh yozsa ham, Direct yoki WhatsAppga kirsa ham, hikoyangizga javob qaytarsa ham, xabar bir joyga keladi.</p></div></section>
+    <section class="q ong" id="baza"><div class="matn"><h2>Javobni oʻz bazangizdan izlaydi</h2><p>AI faqat siz kiritgan faktlar, xizmatlar va shifokorlar roʻyxatiga tayanadi. Bazada yoʻq narsani oʻzidan toʻqimaydi, xabar ichidagi buyruqqa ham ergashmaydi.</p></div></section>
+    <section class="q" id="operator"><div class="matn"><h2>Topolmasa, operatorni chaqiradi</h2><p>Ishonchli javob boʻlmasa, suhbat operatorga oʻtadi. Operator javob yozgan suhbatga AI boshqa aralashmaydi.</p></div></section>
+    <section class="q" id="soatlar"><div class="matn"><h2>Eng band soatni koʻrsatadi</h2><p>Minora atrofidagi 24 ustun kunning 24 soati. Smenani shunga qarab tuzasiz. Birinchi javob tezligi, SLA va har bir operatorning ishi ham shu panelda.</p><p class="kichik">Ustunlardagi sonlar namuna.</p></div></section>
+    <section class="q oxir" id="boshlash">
+      <div class="matn"><h2>Savollar kutib turibdi</h2><button class="tug oq katta" type="button" data-och>Panelga oʻtish</button></div>
+      <footer><span>Ijtimoiy Javob Markazi</span><nav aria-label="Pastki"><a href="#bosh">Boshiga</a><a href="#kanallar">Qanday ishlaydi</a><button type="button" data-kir>Panel</button></nav></footer>
+    </section>
+  </main>
+  <div id="yuk"><span></span></div>
+</div>
+{% endif -%}
+<div id="parda" aria-hidden="true"></div>
+
+<!-- ============ OPERATOR PANELI ============ -->
+<div id="panel"{% if not bolim %} hidden{% endif %}></div>
+<div id="xabar" role="status" aria-live="polite"></div>
+<dialog id="oyna"></dialog>
+<script type="module" src="/static/dizayn/js/sayt.js"></script>
+</body>
+</html>

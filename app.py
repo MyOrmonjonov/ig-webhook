@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import logging
+import mimetypes
 import os
 import re
 import sys
@@ -28,6 +29,7 @@ log = logging.getLogger("ijm")
 import requests
 from dotenv import load_dotenv
 from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from jinja2 import ChoiceLoader, FileSystemLoader
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
@@ -146,6 +148,133 @@ def platform_admin_required(view):
             return jsonify({"error": "Faqat platforma admini uchun"}), 403
         return view(*args, **kwargs)
     return wrapped
+
+
+# ---------------------------------------------------------------------------
+# Yangi dizayn: ko'rinishi templates/dizayn/ va static/dizayn/ ichida.
+#
+# Eski sahifalar joyida turibdi va route'lar, ruxsatlar, API o'zgarmagan —
+# render_template() shunchaki bir xil nomli shablonni AVVAL templates/dizayn/
+# dan qidiradi. Eski ko'rinishga qaytish uchun .env'ga DIZAYN=eski deb yozib,
+# qayta ishga tushirish kifoya.
+# ---------------------------------------------------------------------------
+if os.environ.get("DIZAYN", "yangi").strip().lower() != "eski":
+    app.jinja_loader = ChoiceLoader([
+        FileSystemLoader(os.path.join(app.root_path, "templates", "dizayn")),
+        app.jinja_loader,
+    ])
+    # Windows'da .js ko'pincha "text/plain" bo'lib ketadi va brauzer ES modulni
+    # ochmaydi (panel bo'm-bo'sh qoladi); .woff2 va .webp esa Docker'dagi
+    # python:slim'da umuman tanilmaydi. Shuning uchun turlarini o'zimiz aytamiz.
+    for _tur, _kengaytma in (("text/javascript", ".js"), ("font/woff2", ".woff2"), ("image/webp", ".webp")):
+        mimetypes.add_type(_tur, _kengaytma)
+
+# Panel menyusi: sahifa manzili -> dizayndagi bo'lim nomi.
+DIZAYN_BOLIMLARI = {
+    "/": "inbox", "/kb": "bilim", "/ai": "ai", "/unanswered": "javobsiz",
+    "/reviews": "sharhlar", "/users": "operatorlar", "/stats": "statistika",
+}
+
+
+# Faqat platforma admini ko'radigan bo'limlar. Akkaunt egasi o'z mijozining
+# ishini boshqaradi, lekin boshqa foydalanuvchilarni yarata olmaydi.
+DIZAYN_FAQAT_ADMIN = {"operatorlar"}
+
+
+@app.context_processor
+def dizayn_menyusi():
+    """Menyuda faqat shu serverda BOR sahifalar ko'rinadi. Ruxsatni baribir
+    sahifaning o'zi tekshiradi — bu faqat ko'rinish.
+
+    Uch daraja: platforma admini hammasini; akkauntga mahkamlangan foydalanuvchi
+    (akkaunt egasi) "Operatorlar"dan tashqari hammasini; hech qaysi akkauntga
+    bog'lanmagan oddiy operator faqat Inbox'ni ko'radi."""
+    if "user_id" not in session:
+        return {"dizayn_bolimlar": ""}
+    manzillar = {r.rule for r in app.url_map.iter_rules()}
+    bor = [b for m, b in DIZAYN_BOLIMLARI.items() if m in manzillar]
+    if session.get("role") == "admin":
+        return {"dizayn_bolimlar": " ".join(bor)}
+    if db.get_allowed_account_ids(session.get("user_id")) is not None:
+        return {"dizayn_bolimlar": " ".join(b for b in bor if b not in DIZAYN_FAQAT_ADMIN)}
+    return {"dizayn_bolimlar": "inbox"}
+
+
+@app.post("/settings/kb-test")
+@login_required
+@admin_required
+def api_kb_test():
+    """Bilim bazasidagi "Savolni sinab ko'ring" oynasi: mijoz shunday yozsa,
+    qanday javob ketishini ko'rsatadi. Hech kimga xabar yubormaydi, bazaga
+    yozmaydi. Tekshirish tartibi try_ai_auto_reply() bilan BIR XIL bo'lishi
+    shart — o'sha yerda tartib o'zgarsa, bu yerda ham o'zgartiring."""
+    body = request.get_json(force=True)
+    text = (body.get("text") or "").strip()[:1000]
+    account = db.get_ig_account(body.get("account")) if body.get("account") else None
+    if not text or not account:
+        return jsonify({"error": "text va account majburiy"}), 400
+
+    def natija(answer: str, source: str, to_operator: bool = False):
+        return jsonify({"answer": answer, "source": source, "to_operator": to_operator})
+
+    if is_reaction_only(text) and not is_callback_request(text):
+        return natija("", "Faqat emoji yoki stiker, savol emas: AI jim turadi")
+    if is_greeting_only(text):
+        return natija((account["greeting_reply"] or "").strip() or DEFAULT_GREETING_REPLY, "Salomlashish matni")
+    if is_callback_request(text):
+        return natija(DEFAULT_CALLBACK_REPLY, "Mijoz qo'ng'iroq so'ragan", True)
+
+    # Mijoz bir xabarda bir nechta xizmat nomini aytishi mumkin — try_ai_auto_reply()
+    # dagidek HAMMASI haqida javob beriladi, faqat birinchisi emas.
+    service_matches = db.match_kb_services_all(text, account["id"])
+    if service_matches:
+        lines = []
+        for sm in service_matches:
+            desc = f" {sm['description']}" if sm["description"] else ""
+            price = (sm["price"] or "").strip()
+            if price:
+                lines.append(f"{sm['name']} narxi — {price}.{desc}")
+            else:
+                template = (account["price_unknown_reply"] or "").strip() or DEFAULT_PRICE_UNKNOWN_REPLY
+                line = template.replace("{xizmat}", sm["name"])
+                if desc:
+                    line = f"{line}{desc}"
+                lines.append(line)
+        return natija("\n".join(lines),
+                      "Xizmatlar: " + ", ".join(sm["name"] for sm in service_matches))
+    doctor = db.match_kb_doctor(text, account["id"])
+    if doctor:
+        return natija(f"{doctor['full_name']} — ish vaqti: {doctor['schedule']}.", f"Shifokorlar: {doctor['full_name']}")
+    fact = db.match_kb_fact(text, account["id"])
+    if fact:
+        return natija(fact["answer"], f"Faktlar: {fact['label']}")
+
+    sabab = "Bazada mos javob topilmadi"
+    # Akkauntning O'Z kaliti bo'lishi mumkin — global kalit yo'q bo'lsa ham ishlaydi.
+    if llm.enabled(account["llm_api_key"]):
+        try:
+            # try_ai_auto_reply() bilan bir xil dvigatel tanlanadi: tanlovchi
+            # rejimida model javob matnini yozmaydi, faqat faktni tanlaydi.
+            if account["use_selector_engine"]:
+                answer, asos, silent = kb_selector.build_reply(account, text, None)
+            else:
+                answer, asos, silent = build_kb_reply(account, text, None)
+            if silent:
+                return natija("", asos or "Bizga qaratilgan savol emas: AI jim turadi")
+            if answer:
+                return natija(answer, f"AI butun bazani o'qib yozdi. {asos}".strip())
+            sabab = asos or sabab
+        except llm.LLMError as e:
+            log.warning("[KB-TEST] LLM xatosi: %s", e)
+            sabab = "AI xizmati hozir javob bermadi"
+    if account["silent_on_unknown"]:
+        # Akkaunt "bilmagan savolga jim tur" rejimida — fallback matn ketmaydi.
+        return natija("", sabab, True)
+    if db.is_probably_russian(text):
+        matn = (account["fallback_reply_ru"] or "").strip() or DEFAULT_FALLBACK_REPLY_RU
+    else:
+        matn = (account["fallback_reply"] or "").strip() or DEFAULT_FALLBACK_REPLY
+    return natija(matn, sabab, True)
 
 
 def verify_signature(raw_body: bytes, signature_header: str | None) -> bool:
@@ -1749,6 +1878,12 @@ def users_page():
 @login_required
 def kb_page():
     is_account_owner = db.get_allowed_account_ids(session.get("user_id")) is not None
+    if session.get("role") != "admin" and not is_account_owner:
+        # Hech qaysi akkauntga mahkamlanmagan oddiy operator bu sahifalarga
+        # kirmaydi. Ilgari bu yerda @admin_required turardi; akkaunt egasini
+        # kiritish uchun u olib tashlangan edi va eshik hammaga ochilib qolgan
+        # edi (tests/test_dizayn.py shuni ushladi).
+        return redirect(url_for("index"))
     return render_template(
         "kb.html", role=session.get("role"), username=session.get("username"), is_account_owner=is_account_owner
     )
@@ -1758,6 +1893,12 @@ def kb_page():
 @login_required
 def ai_page():
     is_account_owner = db.get_allowed_account_ids(session.get("user_id")) is not None
+    if session.get("role") != "admin" and not is_account_owner:
+        # Hech qaysi akkauntga mahkamlanmagan oddiy operator bu sahifalarga
+        # kirmaydi. Ilgari bu yerda @admin_required turardi; akkaunt egasini
+        # kiritish uchun u olib tashlangan edi va eshik hammaga ochilib qolgan
+        # edi (tests/test_dizayn.py shuni ushladi).
+        return redirect(url_for("index"))
     return render_template(
         "ai.html", role=session.get("role"), username=session.get("username"), is_account_owner=is_account_owner
     )
@@ -1767,6 +1908,12 @@ def ai_page():
 @login_required
 def unanswered_page():
     is_account_owner = db.get_allowed_account_ids(session.get("user_id")) is not None
+    if session.get("role") != "admin" and not is_account_owner:
+        # Hech qaysi akkauntga mahkamlanmagan oddiy operator bu sahifalarga
+        # kirmaydi. Ilgari bu yerda @admin_required turardi; akkaunt egasini
+        # kiritish uchun u olib tashlangan edi va eshik hammaga ochilib qolgan
+        # edi (tests/test_dizayn.py shuni ushladi).
+        return redirect(url_for("index"))
     return render_template(
         "unanswered.html", role=session.get("role"), username=session.get("username"), is_account_owner=is_account_owner
     )
@@ -1776,6 +1923,12 @@ def unanswered_page():
 @login_required
 def reviews_page():
     is_account_owner = db.get_allowed_account_ids(session.get("user_id")) is not None
+    if session.get("role") != "admin" and not is_account_owner:
+        # Hech qaysi akkauntga mahkamlanmagan oddiy operator bu sahifalarga
+        # kirmaydi. Ilgari bu yerda @admin_required turardi; akkaunt egasini
+        # kiritish uchun u olib tashlangan edi va eshik hammaga ochilib qolgan
+        # edi (tests/test_dizayn.py shuni ushladi).
+        return redirect(url_for("index"))
     return render_template(
         "reviews.html", role=session.get("role"), username=session.get("username"), is_account_owner=is_account_owner
     )
