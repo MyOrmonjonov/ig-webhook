@@ -101,6 +101,19 @@
 <div id="panel"{% if not bolim %} hidden{% endif %}></div>
 <div id="xabar" role="status" aria-live="polite"></div>
 <dialog id="oyna"></dialog>
+{#- Modul xaritasi: dizayn JS fayllari bir-birini nisbiy yo'l bilan chaqiradi
+    ("./panel.js"), shuning uchun ularga ?v= qo'yib bo'lmaydi — Cloudflare esa
+    serverning no-cache ko'rsatmasini bekor qilib, 4 soatlik muddat qo'yadi.
+    Natijada fayl yangilangani bilan brauzer eskisini ishlatardi va har safar
+    Ctrl+F5 talab qilinardi. Xarita har bir modulni versiyali manzilga
+    yo'naltiradi; shablon keshlanmagani uchun versiya har doim yangi. -#}
+<script type="importmap">
+{"imports": {
+{% for m in ["ai","bilim","inbox","javobsiz","minora","operatorlar","panel","sharhlar","statistika","umumiy"] -%}
+  "/static/dizayn/js/{{ m }}.js": "/static/dizayn/js/{{ m }}.js?v={{ ASSET_V }}"{{ "," if not loop.last }}
+{% endfor -%}
+}}
+</script>
 <script type="module" src="/static/dizayn/js/sayt.js?v={{ ASSET_V }}"></script>
 <script>
 /* Yon-tomonga suriladigan qatorlar (kanal tugmalari, post kartochkalari):
