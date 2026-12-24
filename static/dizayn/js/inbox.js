@@ -10,7 +10,7 @@ const QADAM = 60;                                                               
 const KUN = 24 * 60;                                                               // Instagram va WhatsApp 24 soatdan keyin javob yozdirmaydi
 
 export function inbox(P) {
-  const S = { f: eslab('inbox_filter'), kan: eslab('inbox_chan'), post: '', q: '', kpi: '', sel: +eslab('inbox_active') || null, n: QADAM, qor: {}, saqla: null, saqlaKut: false };
+  const S = { f: eslab('inbox_filter'), kan: eslab('inbox_chan'), post: '', q: '', kpi: '', sel: +eslab('inbox_active') || null, n: QADAM, qor: {}, saqla: null, organdi: null };
   if (!KANAL[S.kan]) S.kan = ''; if (!FILTR.some(f => f[0] === S.f)) S.f = '';
   let SUH = [], matnR = null, XAB = [], matnX = null, akkR = null, oxirgi = '', SHIK = new Map(), kechik, toxtat = [];
   const QATOR = new Map(), SARL = {};                                              // id -> roʻyxatdagi tugma
@@ -133,12 +133,11 @@ export function inbox(P) {
   function pufak(x, yangi) {
     const biz = x.sender_type !== 'customer', ai = x.operator_name === AI_NOMI, v = vaqt(x.sent_at);
     const kim = !biz ? '' : ai ? 'AI. ' : x.operator_name ? (x.operator_name === P.ism ? 'Siz. ' : h(x.operator_name) + '. ') : '';
-    return `<div class="x ${biz ? 'biz' : ''} ${ai ? 'ai' : ''} ${yangi ? 'yangi' : ''}"><p>${narx(x.text)}</p><small>${kim}<time data-v="${+v || ''}" title="${sana(v)}">${oldin(v)}</time>${baho(x)}</small>${S.saqla === x.id ? '<button class="saq" type="button" data-a="saqla">Shu javobni bilim bazasiga saqlash</button>' : ''}</div>`;
+    return `<div class="x ${biz ? 'biz' : ''} ${ai ? 'ai' : ''} ${yangi ? 'yangi' : ''}"><p>${narx(x.text)}</p><small>${kim}<time data-v="${+v || ''}" title="${sana(v)}">${oldin(v)}</time>${baho(x)}</small>${S.saqla !== x.id ? '' : S.organdi ? '<div class="organdi"><span>AI bu javobni oʻrgandi</span><button class="saq" type="button" data-a="organdi">Koʻrib chiqish</button><button class="saq" type="button" data-a="organmasin">Oʻrganmasin</button></div>' : '<button class="saq" type="button" data-a="saqla">Shu javobni bilim bazasiga saqlash</button>'}</div>`;
   }
   const post = s => s.postHavola || s.postRasm ? `<a class="postk"${veb(s.postHavola) ? ` href="${veb(s.postHavola)}" target="_blank" rel="noopener"` : ''}>${veb(s.postRasm) ? `<img src="${veb(s.postRasm)}" alt="" referrerpolicy="no-referrer">` : ''}<span><b>${s.kan === 'story' ? 'Mijoz shu hikoyaga yozgan' : 'Izoh shu post ostida'}</b>${h((s.postMatn || '').slice(0, 90))}</span>${veb(s.postHavola) ? ik('tashqi') : ''}</a>` : '';
   function chizXab(eski, pastga) {
     const el = $('.xab', ish()), s = topS(S.sel); if (!el || !s) return;
-    if (S.saqlaKut && XAB[XAB.length - 1]?.sender_type === 'operator') { S.saqla = XAB[XAB.length - 1].id; S.saqlaKut = false; }
     const past = pastga || el.scrollHeight - el.scrollTop - el.clientHeight <= 60, joy = el.scrollTop;   // yuqorida eski xabarni oʻqiyotgan boʻlsa, joyidan siljitilmaydi
     el.innerHTML = post(s) + XAB.map(x => pufak(x, eski && !eski.has(x.id))).join(''); el.scrollTop = past ? el.scrollHeight : joy;
     chizMaz(); chizYoz();
@@ -157,13 +156,13 @@ export function inbox(P) {
   function chizYoz() {
     const s = topS(S.sel), el = $('.yoz-u', ish()); if (!s || !el) return; const y = yopiqmi(s);
     const html = y ? `<p class="ogoh">${ik('soat')}<span>Mijozning oxirgi xabaridan 24 soat oʻtgan. U qayta yozmaguncha bu yerdan javob yuborib boʻlmaydi, ${s.kan === 'whatsapp' ? 'WhatsApp' : 'Instagram'} qoidasi shunday.</span></p>`
-      : s.ai ? `<p class="ogoh z">${ik('bell')}<span>AI bu suhbatni sizga qoldirdi: ishonchli javob topolmagan yoki mijoz qoʻngʻiroq soʻragan.</span></p>` : '';
+      : s.ai ? `<p class="ogoh z">${ik('bell')}<span>AI bu suhbatni sizga qoldirdi: ishonchli javob topolmagan yoki mijoz qoʻngʻiroq soʻragan. Javobingizni AI oʻrganib, keyin boshqa mijozlarga ham yozishi mumkin.</span></p>` : '';
     if (el.eski !== html) el.innerHTML = el.eski = html;
     $('#javob-m', ish()).disabled = y; const t = $('#yoz .tug', ish()); if (!S.ketyapti) t.disabled = y; $('.tez', ish()).hidden = y || !$('.tez', ish()).firstChild;
   }
-  /* Bilim bazasidagi tayyor javoblar. Baza sozlamalari faqat adminga ochiq, shuning uchun operatorda bu qator chiqmaydi. */
+  /* Bilim bazasidagi tayyor javoblar. Baza ochilmagan operatorda bu qator chiqmaydi. */
   async function tezkor() {
-    const s = topS(S.sel); if (!P.admin || !s) return;
+    const s = topS(S.sel); if (!P.boshqaruv || !s) return;
     let b; try { b = await bazaOl(s.akk); } catch { return; } const el = $('.tez', ish()); if (!el || S.sel !== s.id) return;
     const m = nrm(oxMijoz()?.text || s.oxMatn), mos = f => kalitlar(f.keywords).concat(f.label).filter(k => { const n = nrm(k); return n.length > 2 && m.includes(n); }).length;
     el.innerHTML = b.fakt.map(f => [mos(f), f]).sort((x, y) => y[0] - x[0]).slice(0, 8).map(([, f]) => `<button type="button" data-a="qoy" data-id="${f.id}">${h(f.label)}</button>`).join(''); chizYoz();
@@ -172,13 +171,19 @@ export function inbox(P) {
     const s = topS(S.sel), t = $('#javob-m', ish()), tug = $('#yoz .tug', ish()), v = t.value.trim(); if (!s || S.ketyapti) return; if (!v) return t.focus();
     S.ketyapti = true; tug.disabled = true; $('span', tug).textContent = 'Yuborilmoqda';
     try {
-      await yoz(`/conversations/${s.id}/reply`, { text: v });
-      S.saqlaKut = s.ai && P.admin && S.sel === s.id;                              // AI bilmagan savolga javob yozildi: bazaga saqlashni taklif qilamiz
+      const soragan = s.ai && P.boshqaruv; await yoz(`/conversations/${s.id}/reply`, { text: v });
       S.qor[s.id] = ''; if (S.sel === s.id) t.value = ''; s.hol = 'javob'; s.ai = false; s.birinchi ||= new Date();
-      if (S.sel === s.id) { chizBosh(); await xabOl(true); }
+      if (S.sel === s.id) { chizBosh(); await xabOl(true); if (soragan) organdimi(s, v); }
       xabar(`Javob yuborildi: ${s.ism}`); royxatOl(); P.chaqiruv();
     } catch (x) { xabar('Yuborilmadi. ' + x.message, 'xato'); }
     S.ketyapti = false; if (tug.isConnected) { $('span', tug).textContent = 'Yuborish'; tug.disabled = false; chizYoz(); if (S.sel === s.id && innerWidth > 880) t.focus(); }
+  }
+
+  /* AI bilmagan savolga operator javob yozsa, server uni oʻzi bazaga fakt qilib qoʻshadi (auto_learn_fact_from_reply).
+     Oʻrgangan boʻlsa koʻrsatamiz: bitta mijozga aytilgan gap hammaga ketmasin. Oʻrganmagan boʻlsa (javob qisqa), qoʻlda saqlash taklif qilinadi. */
+  async function organdimi(s, v) {
+    let b; try { b = await bazaOl(s.akk, true); } catch { return; } const o = XAB[XAB.length - 1]; if (S.sel !== s.id || o?.sender_type !== 'operator' || o.text !== v) return;
+    const f = [...b.fakt].reverse().find(x => x.answer === v); S.organdi = f?.id || null; S.saqla = o.id; chizXab(null, true); tezkor();
   }
 
   /* ---------- oʻng ustun: muddat, savolning yoʻli, mijoz ---------- */
@@ -209,13 +214,13 @@ export function inbox(P) {
   }
 
   async function ochSuh(id) {
-    S.sel = id; S.saqla = null; S.saqlaKut = false; matnX = null; XAB = []; eslat('inbox_active', id ? String(id) : '');
+    S.sel = id; S.saqla = S.organdi = null; matnX = null; XAB = []; eslat('inbox_active', id ? String(id) : '');
     $$('.sh', ish()).forEach(x => +x.dataset.id === id ? x.setAttribute('aria-current', 'true') : x.removeAttribute('aria-current'));
     chizSuh(); if (!id) return; const el = $('.xab', ish()); if (el) el.innerHTML = YUKL;
     try { await xabOl(true); tezkor(); } catch (x) { if (S.sel === id && $('.xab', ish())) $('.xab', ish()).innerHTML = xatoJoy(x); }
   }
-  async function shikoyatlar() {                                                   // shikoyat belgisi faqat adminga: server shunday ruxsat bergan
-    if (!P.admin) return; const l = await oqi('/stats/complaints' + (P.akk ? `?account=${P.akk}` : '')); SHIK = new Map(l.map(x => [x.conversation_id, x.category || 'bor'])); chizBosh();
+  async function shikoyatlar() {                                                   // shikoyat belgisi faqat rahbarga: server shunday ruxsat bergan
+    if (!P.rahbar) return; const l = await oqi('/stats/complaints' + (P.akk ? `?account=${P.akk}` : '')); SHIK = new Map(l.map(x => [x.conversation_id, x.category || 'bor'])); chizBosh();
   }
   /* Statistikadan "/?view=overdue" yoki "/?conv=123" bilan kelinadi */
   async function manzildan() {
@@ -227,7 +232,7 @@ export function inbox(P) {
   return {
     async och() {
       const wanted = await manzildan();
-      ish().innerHTML = `<div class="inbox"><section class="ro" aria-label="Suhbatlar"><div class="tep"><div class="tep-b"><h1>Inbox</h1><p></p>${P.admin ? `<button class="dum sinx" type="button" data-a="sinx" aria-label="Tarixni sinxronlash" title="Tarixni sinxronlash">${ik('sinx')}</button>` : ''}</div><label class="qid">${ik('qidir')}<input class="mat" id="ibx-q" type="search" placeholder="Ism yoki oxirgi xabar" aria-label="Suhbatlarni qidirish" value="${h(S.q)}"></label>
+      ish().innerHTML = `<div class="inbox"><section class="ro" aria-label="Suhbatlar"><div class="tep"><div class="tep-b"><h1>Inbox</h1><p></p>${P.rahbar ? `<button class="dum sinx" type="button" data-a="sinx" aria-label="Tarixni sinxronlash" title="Tarixni sinxronlash">${ik('sinx')}</button>` : ''}</div><label class="qid">${ik('qidir')}<input class="mat" id="ibx-q" type="search" placeholder="Ism yoki oxirgi xabar" aria-label="Suhbatlarni qidirish" value="${h(S.q)}"></label>
         <div class="tab" role="group" aria-label="Holat">${FILTR.map(([k, n]) => `<button type="button" data-a="filtr" data-f="${k}">${n}</button>`).join('')}</div>
         <div class="kanal" role="group" aria-label="Kanal">${Object.entries(KANAL).map(([k, [i, n]]) => `<button type="button" data-a="kanal" data-kan="${k}">${ik(i)}${n}</button>`).join('')}</div><div class="postlar" role="group" aria-label="Postlar" hidden></div><div class="kpi-f" hidden><span></span><button type="button" data-a="kpi-yoq">Filtrni olib tashlash</button></div></div><div class="ruy"></div></section><section class="suh" aria-label="Suhbat"></section></div>`;
       $('.ruy', ish()).addEventListener('scroll', e => { const r = e.target; if (r.scrollHeight - r.scrollTop - r.clientHeight < 900 && S.n < S.jami) { S.n += QADAM; chizRo(); } }, { passive: true });
@@ -257,6 +262,8 @@ export function inbox(P) {
         const s = topS(S.sel), i = XAB.findIndex(x => x.id === S.saqla), m = [...XAB.slice(0, i)].reverse().find(x => x.sender_type === 'customer');
         forma('fakt', { label: (m?.text || '').slice(0, 70), answer: XAB[i].text }, { akk: s.akk, sarl: 'Bilim bazasiga saqlash', keyin() { S.saqla = null; chizXab(null, false); tezkor(); } });
       },
+      async organdi() { const s = topS(S.sel), f = (await bazaOl(s.akk)).fakt.find(x => x.id === S.organdi); if (f) forma('fakt', f, { akk: s.akk, sarl: 'AI shuni oʻrgandi' }); },
+      async organmasin(b) { const s = topS(S.sel); b.disabled = true; try { await yoz(`/settings/kb-facts/${S.organdi}/delete`); await bazaOl(s.akk, true); S.saqla = S.organdi = null; chizXab(null, false); tezkor(); xabar('AI bu javobni ishlatmaydi', 'x'); } catch (x) { b.disabled = false; xabar('Bajarilmadi. ' + x.message, 'xato'); } },
       /* Instagram'dagi eski izoh va xabarlarni qayta yuklaydi. Bitta akkaunt uchun ishlaydi. */
       sinx(b) {
         const ishla = async akk => { b.disabled = true; xabar('Sinxronlanmoqda, biroz vaqt oladi', 'x'); try { const r = await yoz('/sync' + (akk ? `?account=${akk}` : '')); xabar(`Yuklandi: ${r.imported_comments} ta izoh, ${r.imported_dms} ta Direct xabari`); matnR === null || await royxatOl(); } catch (x) { xabar(x.message, 'xato'); } b.disabled = false; };

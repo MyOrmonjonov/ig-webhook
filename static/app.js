@@ -50,6 +50,8 @@ const el = {
   globalToast: document.getElementById("globalToast"),
   searchInput: document.getElementById("searchInput"),
   accountSelect: document.getElementById("accountSelect"),
+  layout: document.getElementById("layout"),
+  threadBackBtn: document.getElementById("threadBackBtn"),
 };
 
 let toastTimer = null;
@@ -317,13 +319,30 @@ async function openConversation(id) {
   renderList();
   el.threadEmpty.hidden = true;
   el.threadActive.hidden = false;
-  await refreshThread();
+  // Telefonda ro'yxat va chat bitta-bittadan ko'rsatiladi (style.css'dagi
+  // 880px media query) — suhbat ochilganda chatga o'tamiz, "orqaga"
+  // tugmasi shu klassni olib tashlab ro'yxatga qaytaradi. Katta ekranda bu
+  // klassning CSS'ga ta'siri yo'q, ikkalasi doim yonma-yon ko'rinaveradi.
+  if (el.layout) el.layout.classList.add("thread-open");
+  await refreshThread(true);
 }
 
-async function refreshThread() {
+async function refreshThread(forceBottom = false) {
   if (!state.activeId) return;
   const conv = state.conversations.find((c) => c.id === state.activeId);
   if (!conv) return;
+
+  // Bu funksiya har 3 soniyada avtomatik qayta chaqiriladi (pastga qarang).
+  // Operator eski xabarlarni o'qish uchun yuqoriga scroll qilgan bo'lsa,
+  // har yangilanishda pastga qaytarib yuborish noqulay edi (haqiqiy
+  // shikoyat). Shuning uchun faqat ALLAQACHON pastda (oxirgi xabarda)
+  // bo'lsa, yangilanishdan keyin ham pastda qoldiramiz. forceBottom —
+  // boshqa suhbatga o'tilganda (eskisining scroll holati bu yerga
+  // aloqasi yo'q) yoki operator javob yuborganda ishlatiladi.
+  const SCROLL_BOTTOM_THRESHOLD = 60;
+  const wasNearBottom = forceBottom || el.threadBody.scrollHeight - el.threadBody.scrollTop - el.threadBody.clientHeight
+    <= SCROLL_BOTTOM_THRESHOLD;
+  const prevScrollTop = el.threadBody.scrollTop;
 
   el.threadAvatar.outerHTML = avatarHtml(conv, 36, ' id="threadAvatar"');
   el.threadAvatar = document.getElementById("threadAvatar");
@@ -364,7 +383,7 @@ async function refreshThread() {
     </div>
   `;
   }).join("");
-  el.threadBody.scrollTop = el.threadBody.scrollHeight;
+  el.threadBody.scrollTop = wasNearBottom ? el.threadBody.scrollHeight : prevScrollTop;
 
   // Komentariyaga javob 24-soatlik oyna bilan cheklanmaydi — faqat DM/story uchun tekshiramiz.
   if (conv.channel === "comment") {
@@ -491,8 +510,17 @@ el.closeBtn.addEventListener("click", async () => {
   if (!state.activeId) return;
   await api(`/conversations/${state.activeId}/close`, { method: "POST" });
   await refreshList();
-  await refreshThread();
+  await refreshThread(true);
 });
+
+if (el.threadBackBtn) {
+  el.threadBackBtn.addEventListener("click", () => {
+    // Faqat telefon uchun: chatni yopib, suhbatlar ro'yxatiga qaytaradi.
+    // state.activeId'ga tegmaymiz — fon yangilanishi davom etadi, qaytib
+    // kirganda suhbat qayta yuklanishini kutib o'tirmaydi.
+    if (el.layout) el.layout.classList.remove("thread-open");
+  });
+}
 
 el.replyText.addEventListener("input", () => {
   el.replyText.style.height = "auto";
@@ -520,7 +548,7 @@ el.composer.addEventListener("submit", async (e) => {
     el.replyText.value = "";
     el.replyText.style.height = "auto";
     await refreshList();
-    await refreshThread();
+    await refreshThread(true);
   } catch (err) {
     showToast("Yuborilmadi: " + err.message);
   } finally {

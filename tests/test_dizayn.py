@@ -1,4 +1,4 @@
-"""Yangi dizayn (templates/dizayn/, static/dizayn/) testlari. Tarmoqqa chiqmaydi,
+"""Yangi dizayn (templates/dizayn/, static/dizayn/) testlari. Tarmoqqa chiqmaydi:
 Instagram'ga ham, AI provayderiga ham so'rov yubormaydi:
 `python -m unittest tests.test_dizayn -v`
 
@@ -33,61 +33,101 @@ import app as asosiy  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
 
 PAROL = "sinov-parol"
+HAMMASI = "inbox bilim ai javobsiz sharhlar operatorlar statistika"
 
 
 class DizaynTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # Boshqa test fayli DB_PATH'ni o'ziga o'zgartirib ketgan bo'lishi mumkin.
+        db.DB_PATH = Path(_vaqtincha.name) / "test.db"
         db.init_db()
-        cls.akk = db.seed_ig_account("Test Klinika", "test-ig-id", "test-token")
-        db.set_ig_account_ai_enabled(cls.akk, True)
         db.set_ai_delay_seconds(0)
+        cls.akk = db.seed_ig_account("Test Klinika", "ig-1", "token")
+        cls.boshqa = db.seed_ig_account("Boshqa Klinika", "ig-2", "token")
+        db.set_ig_account_ai_enabled(cls.akk, True)
         parol = generate_password_hash(PAROL, method="pbkdf2:sha256:1000")
-        db.create_user("rahbar", parol, "admin")
-        db.create_user("gavhar", parol, "operator")
+        for nom, rol, akk in (("platforma", "admin", None), ("ega", "owner", cls.akk),
+                              ("bogliq", "operator", cls.akk), ("erkin", "operator", None)):
+            user_id = db.create_user(nom, parol, rol)
+            if akk:
+                db.bind_user_to_account(user_id, akk)
         db.add_kb_fact("Ish vaqti", "ish vaqti, qachon ochiq", "Har kuni 08:00–20:00 ishlaymiz.", cls.akk)
         db.add_kb_service("EKG", "70 000 so'm", "Natija shu zahoti tayyor.", cls.akk, "ekg, yurak")
         db.add_kb_service("Uyga hamshira chaqirish", "", "", cls.akk, "uyga hamshira")
         db.add_kb_doctor("Karimov Dilshod — Nevrolog", "Du–Ju 09:00–14:00", cls.akk, "nevrolog, asab")
 
+    def setUp(self):
+        db.DB_PATH = Path(_vaqtincha.name) / "test.db"
+
     def kir(self, nom):
         c = asosiy.app.test_client()
-        r = c.post("/login", data={"username": nom, "password": PAROL})
-        self.assertEqual(r.status_code, 302)
+        self.assertEqual(c.post("/login", data={"username": nom, "password": PAROL}).status_code, 302)
         return c
 
-    def menyu(self, c, yol="/"):
+    def sahifa(self, c, yol="/"):
         r = c.get(yol)
         self.assertEqual(r.status_code, 200, yol)
-        return re.search(r'data-bolim="(\w+)" data-rol="(\w+)" data-ism="(\w+)" data-bor="([\w ]+)"', r.text).groups()
+        d = dict(re.findall(r'data-(bolim|rol|ism|bor|huquq)="([^"]*)"', re.search(r"<body[^>]*>", r.text)[0]))
+        return d["bolim"], d["rol"], d["bor"], d["huquq"]
+
+    def sozla(self, **ustunlar):
+        conn = db.get_conn()
+        for nom, qiymat in ustunlar.items():
+            conn.execute(f"UPDATE ig_accounts SET {nom}=? WHERE id=?", (qiymat, self.akk))
+        conn.commit()
+        conn.close()
 
     # --- kirish -------------------------------------------------------------
     def test_kirish_sahifasida_haqiqiy_forma(self):
         t = asosiy.app.test_client().get("/login").text
-        for bolak in ('method="post" action="/login"', 'name="username"', 'type="password"', "/static/dizayn/js/sayt.js"):
-            self.assertIn(bolak, t)
-        self.assertNotIn("data-rol", t)
+        for bolak in ('method="post" action="/login"', 'name="username"', 'type="password"', "/js/sayt.js"):
+            self.assertTrue(bolak in t, bolak)
+        self.assertFalse("data-rol" in t)
 
     def test_notogri_parolda_xato_matni_chiqadi(self):
-        r = asosiy.app.test_client().post("/login", data={"username": "rahbar", "password": "notogri"})
-        self.assertRegex(r.text, r'id="kir-xato" role="alert">Login yoki parol')
-        self.assertNotIn("data-rol", r.text)
+        t = asosiy.app.test_client().post("/login", data={"username": "ega", "password": "notogri"}).text
+        self.assertTrue(re.search(r'id="kir-xato" role="alert">Login yoki parol', t))
+        self.assertFalse("data-rol" in t)
+
+    def test_fayl_manzilida_deploy_belgisi_bor(self):
+        c = asosiy.app.test_client()
+        manzil = re.search(r'src="(/dizayn/[^/]+/js/sayt\.js)"', c.get("/login").text)[1]
+        self.assertIn(asosiy.ASSET_V, manzil)
+        r = c.get(manzil)
+        self.assertEqual((r.status_code, r.mimetype), (200, "text/javascript"))
+        self.assertIn("max-age=31536000", r.headers["Cache-Control"])
+        self.assertEqual(c.get("/dizayn/1/../../app.py").status_code, 404)
+        self.assertEqual(c.get("/dizayn/1/..%2f..%2fapp.py").status_code, 404)
 
     # --- ruxsatlar ----------------------------------------------------------
-    def test_admin_faqat_serverda_bor_bolimlarni_koradi(self):
-        manzillar = {r.rule for r in asosiy.app.url_map.iter_rules()}
-        kutilgan = [b for m, b in asosiy.DIZAYN_BOLIMLARI.items() if m in manzillar]
-        c = self.kir("rahbar")
-        for yol, bolim in asosiy.DIZAYN_BOLIMLARI.items():
-            if yol in manzillar:
-                b, rol, ism, bor = self.menyu(c, yol)
-                self.assertEqual((b, rol, ism, bor.split()), (bolim, "admin", "rahbar", kutilgan))
+    def test_har_kimga_oz_menyusi(self):
+        for nom, rol, bolimlar, huquqlar in (
+            ("platforma", "admin", HAMMASI, "rahbar boshqaruv platforma"),
+            ("ega", "owner", HAMMASI, "rahbar boshqaruv"),
+            ("bogliq", "operator", "inbox bilim ai javobsiz sharhlar", "boshqaruv"),
+            ("erkin", "operator", "inbox sharhlar", ""),
+        ):
+            with self.subTest(nom):
+                self.assertEqual(self.sahifa(self.kir(nom)), ("inbox", rol, bolimlar, huquqlar))
 
-    def test_operatorga_faqat_inbox(self):
-        c = self.kir("gavhar")
-        self.assertEqual(self.menyu(c), ("inbox", "operator", "gavhar", "inbox"))
-        self.assertEqual(c.get("/kb").status_code, 302)
-        self.assertEqual(c.post("/settings/kb-test", json={"account": self.akk, "text": "ekg"}).status_code, 403)
+    def test_menyudagi_har_bir_sahifa_va_uning_apisi_ochiladi(self):
+        yollar = {
+            "inbox": ("/", "/conversations"), "bilim": ("/kb", "/settings/kb-facts?account={0}"),
+            "ai": ("/ai", "/settings/ai?account={0}"), "javobsiz": ("/unanswered", "/settings/unanswered?account={0}"),
+            "sharhlar": ("/reviews", "/settings/google-reviews?account={0}"),
+            "operatorlar": ("/users", "/users/data"), "statistika": ("/stats", "/stats/data"),
+        }
+        for nom in ("platforma", "ega", "bogliq", "erkin"):
+            c = self.kir(nom)
+            menyu = self.sahifa(c)[2].split()
+            for bolim, (yol, api) in yollar.items():
+                with self.subTest(nom=nom, bolim=bolim):
+                    if bolim in menyu:
+                        self.assertEqual(self.sahifa(c, yol)[0], bolim)
+                        self.assertEqual(c.get(api.format(self.akk)).status_code, 200)
+                    else:
+                        self.assertEqual(c.get(api.format(self.akk)).status_code, 403)
 
     # --- "Savolni sinab ko'ring" ----------------------------------------------
     def haqiqiy_javob(self, matn):
@@ -102,33 +142,53 @@ class DizaynTestCase(unittest.TestCase):
         return (ketgan or [""])[0], bool(db.get_conversation(suhbat)["ai_escalated"])
 
     def test_sinov_oynasi_haqiqiy_javobni_korsatadi(self):
-        c = self.kir("rahbar")
+        c = self.kir("ega")
         savollar = [
             "Qachon ochiqsizlar, ish vaqti qanday?", "EKG qancha turadi", "уйга ҳамшира чақирса бўладими",
-            "nevrolog bormi", "Assalomu alaykum", "👏👏👏", "998901234567", "Kosmosga uchasizlarmi",
+            "EKG va uyga hamshira narxi", "nevrolog bormi", "Assalomu alaykum", "👏👏👏", "998901234567",
+            "Kosmosga uchasizlarmi", "Скажите, вы летаете в космос", "Qabulga yozilmoqchiman",
+            "Menda allergiya bor, xavfli emasmi", "Shunchaki gapirdim",
         ]
 
-        def llm_javobi(tizim, matn, max_tokens=0):
-            return {"javob": "", "asos": "bazada yo'q", "operatorga": True}
+        def llm_javobi(tizim, matn, *a, **k):
+            if "Shunchaki gapirdim" in matn:
+                return {"savol_emas": True, "asos": "suhbatga oid gap", "fakt": "SAVOL_EMAS"}
+            return {"javob": "", "asos": "bazada yo'q", "operatorga": True, "savol_emas": False, "fakt": "YOQ"}
 
-        for llm_bor in (False, True):
-            with mock.patch.object(asosiy.llm, "enabled", lambda: llm_bor), \
-                    mock.patch.object(asosiy.llm, "chat_json", llm_javobi):
-                for matn in savollar:
-                    with self.subTest(matn=matn, llm=llm_bor):
-                        r = c.post("/settings/kb-test", json={"account": self.akk, "text": matn}).get_json()
-                        self.assertEqual((r["answer"], r["to_operator"]), self.haqiqiy_javob(matn))
-                        self.assertTrue(r["source"])
+        try:
+            for dvigatel in (0, 1):
+                for jim in (0, 1):
+                    for llm_bor in (False, True):
+                        self.sozla(use_selector_engine=dvigatel, silent_on_unknown=jim)
+                        with mock.patch.object(asosiy.llm, "enabled", lambda *a, _bor=llm_bor: _bor), \
+                                mock.patch.object(asosiy.llm, "chat_json", llm_javobi):
+                            for matn in savollar:
+                                with self.subTest(matn=matn, dvigatel=dvigatel, jim=jim, llm=llm_bor):
+                                    r = c.post("/settings/kb-test", json={"account": self.akk, "text": matn}).get_json()
+                                    self.assertEqual((r["answer"], r["to_operator"]), self.haqiqiy_javob(matn))
+                                    self.assertTrue(r["source"])
+        finally:
+            self.sozla(use_selector_engine=0, silent_on_unknown=0)
 
     def test_sinov_oynasi_bazaga_yozmaydi(self):
         def soni():
             conn = db.get_conn()
-            n = conn.execute("SELECT (SELECT COUNT(*) FROM messages) + (SELECT COUNT(*) FROM conversations)").fetchone()[0]
+            n = conn.execute(
+                "SELECT (SELECT COUNT(*) FROM messages) + (SELECT COUNT(*) FROM conversations) "
+                "+ (SELECT COUNT(*) FROM unanswered_questions)"
+            ).fetchone()[0]
             conn.close()
             return n
         oldin = soni()
-        self.kir("rahbar").post("/settings/kb-test", json={"account": self.akk, "text": "ekg narxi"})
+        for matn in ("ekg narxi", "Kosmosga uchasizlarmi"):
+            self.kir("ega").post("/settings/kb-test", json={"account": self.akk, "text": matn})
         self.assertEqual(soni(), oldin)
+
+    def test_sinov_oynasi_begona_akkauntni_ochmaydi(self):
+        self.assertEqual(self.kir("erkin").post("/settings/kb-test", json={"account": self.akk, "text": "ekg"}).status_code, 403)
+        # klinika egasi boshqa raqam yuborsa ham, javob O'Z akkaunti bazasidan keladi
+        r = self.kir("ega").post("/settings/kb-test", json={"account": self.boshqa, "text": "ekg narxi"}).get_json()
+        self.assertEqual(r["source"], "Xizmatlar: EKG")
 
 
 if __name__ == "__main__":

@@ -82,7 +82,7 @@ if (sayt) {
       let r; try { r = await fetch('/login', { method: 'POST', body: new URLSearchParams(new FormData(forma)) }); } catch { throw new Error('Server bilan aloqa yoʻq. Internetni tekshirib, qayta urinib koʻring.'); }
       const d = new DOMParser().parseFromString(await r.text(), 'text/html'), b = d.body.dataset;
       if (!b.bolim) throw new Error($('#kir-xato', d)?.textContent.trim() || `Kirib boʻlmadi (${r.status}). Qayta urinib koʻring.`);
-      Object.assign(tan.dataset, { bolim: b.bolim, rol: b.rol, ism: b.ism, bor: b.bor }); forma.reset(); import('./panel.js'); ichkariga();
+      Object.assign(tan.dataset, { bolim: b.bolim, rol: b.rol, ism: b.ism, bor: b.bor, huquq: b.huquq }); forma.reset(); import('./panel.js'); ichkariga();
     } catch (x) { kirXato.textContent = x.message; kirXato.hidden = false; $('#belgi').select(); }
     t.disabled = false; t.textContent = nom;
   });
@@ -94,7 +94,7 @@ async function yol() {
   if (!tan.dataset.rol) return;                                                     // hali kirmagan
   const { panel, YOLLAR } = await import('./panel.js'), k = YOLLAR[location.pathname];
   if (!k || !tan.dataset.bor.split(' ').includes(k)) return location.replace('/');
-  p ||= panel({ root: pEl, sahna, ism: tan.dataset.ism, rol: tan.dataset.rol, bor: tan.dataset.bor.split(' '), ot });
+  p ||= panel({ root: pEl, sahna, ism: tan.dataset.ism, bor: tan.dataset.bor.split(' '), huquq: tan.dataset.huquq.split(' '), ot });
   if (birinchi) { birinchi = false; sayt.hidden = true; pEl.hidden = false; scrollTo(0, 0); pEl.classList.add('kirdi'); setTimeout(() => pEl.classList.remove('kirdi'), 900); parda.style.transition = 'opacity .5s'; requestAnimationFrame(() => { parda.style.opacity = 0; }); setTimeout(() => { parda.style.transition = ''; }, 600); }
   p.och(k, !!location.search);
 }
@@ -106,5 +106,5 @@ document.addEventListener('click', e => {
 });
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); });         // chiqib ketgandan keyin "orqaga" bosilsa, suhbatlar koʻrinib qolmasin
 yol();
-/* Admin AI yoki Statistikani ochganda sahna kuttirmasin: boʻsh vaqtda fayllari keshga olinadi */
-if (!sayt && tan.dataset.rol === 'admin' && !navigator.connection?.saveData) setTimeout(() => (window.requestIdleCallback || setTimeout)(() => ['../vendor/three.min.js', '../assets/minora.png', './minora.js'].forEach(f => fetch(new URL(f, import.meta.url), { priority: 'low' }).catch(() => { }))), 4000);
+/* AI yoki Statistika ochilganda sahna kuttirmasin: shu boʻlimlari bor odamda boʻsh vaqtda fayllari keshga olinadi */
+if (!sayt && / (ai|statistika)\b/.test(tan.dataset.bor || '') && !navigator.connection?.saveData) setTimeout(() => (window.requestIdleCallback || setTimeout)(() => ['../vendor/three.min.js', '../assets/minora.png', './minora.js'].forEach(f => fetch(new URL(f, import.meta.url), { priority: 'low' }).catch(() => { }))), 4000);

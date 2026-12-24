@@ -231,6 +231,13 @@ function wireTabs() {
 async function wireAccountSelect() {
   const select = document.getElementById("accountSelect");
   const accounts = await api("/accounts");
+  // Mijoz tarafidagi foydalanuvchiga bitta akkaunt tegishli — unda akkaunt
+  // tanlash elementi umuman ko'rinmasligi kerak (tanlaydigan narsa yo'q).
+  if (accounts.length <= 1) {
+    const sw = select.closest(".account-switch");
+    if (sw) sw.style.display = "none";
+  }
+
   // Bilim bazasi har doim ANIQ bitta akkauntga tegishli — "Barcha akkauntlar"
   // degan umumiy variant bu yerda ma'nosiz, shuning uchun qo'shilmaydi.
   select.innerHTML = accounts.map((a) => `<option value="${a.id}">${escapeHtml(a.label)}</option>`).join("");

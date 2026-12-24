@@ -1,6 +1,7 @@
 {#- Yangi dizayn: kirish sahifasi va operator paneli bitta shablonda.
     `bolim` berilmasa kirish sahifasi, berilsa panelning oʻsha boʻlimi ochiladi.
-    Koʻrinish: /static/dizayn/css/sayt.css, 3D sahna: /static/dizayn/js/minora.js -#}
+    Koʻrinish: static/dizayn/css/sayt.css, 3D sahna: static/dizayn/js/minora.js.
+    Fayllar /dizayn/<deploy belgisi>/ manzilidan olinadi (app.py: dizayn_fayli) -#}
 <!DOCTYPE html>
 <html lang="uz">
 <head>
@@ -11,11 +12,11 @@
 <meta name="theme-color" content="#1a3cb4">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232449c8'/%3E%3Cpath d='M6 27C6 14 13 12 16 5c3 7 10 9 10 22z' fill='%23fff'/%3E%3Cpath d='M12.5 27c0-5 2.2-6 3.5-10 1.3 4 3.5 5 3.5 10z' fill='%23ffb21f'/%3E%3C/svg%3E">
 <script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
-<link rel="preload" href="/static/dizayn/fonts/commissioner-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/dizayn/css/sayt.css">
-<link rel="stylesheet" href="/static/dizayn/css/ulash.css">
+<link rel="preload" href="/dizayn/{{ ASSET_V }}/fonts/commissioner-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/dizayn/{{ ASSET_V }}/css/sayt.css">
+<link rel="stylesheet" href="/dizayn/{{ ASSET_V }}/css/ulash.css">
 </head>
-<body{% if bolim %} data-bolim="{{ bolim }}" data-rol="{{ role }}" data-ism="{{ username }}" data-bor="{{ dizayn_bolimlar }}"{% elif error %} class="kir-ochiq"{% endif %}>
+<body{% if bolim %} data-bolim="{{ bolim }}" data-rol="{{ role }}" data-ism="{{ username }}" data-bor="{{ dizayn_bolimlar }}" data-huquq="{{ dizayn_huquqlar }}"{% elif error %} class="kir-ochiq"{% endif %}>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
@@ -56,7 +57,7 @@
 {% if not bolim -%}
 <!-- ============ KIRISH SAHIFASI ============ -->
 <div id="sayt">
-  <div id="osmon"><picture><source media="(max-aspect-ratio:92/100)" srcset="/static/dizayn/assets/poster-tik.webp"><img id="poster" src="/static/dizayn/assets/poster.webp" alt=""></picture><canvas id="sahna" aria-hidden="true"></canvas></div>
+  <div id="osmon"><picture><source media="(max-aspect-ratio:92/100)" srcset="/dizayn/{{ ASSET_V }}/assets/poster-tik.webp"><img id="poster" src="/dizayn/{{ ASSET_V }}/assets/poster.webp" alt=""></picture><canvas id="sahna" aria-hidden="true"></canvas></div>
   <div id="belgilar" aria-hidden="true"></div>
 
   <header class="bosh">
@@ -85,7 +86,7 @@
 
     <section class="q" id="kanallar"><div class="matn"><h2>Toʻrt kanalni birdan tinglaydi</h2><p>Mijoz post ostiga izoh yozsa ham, Direct yoki WhatsAppga kirsa ham, hikoyangizga javob qaytarsa ham, xabar bir joyga keladi.</p></div></section>
     <section class="q ong" id="baza"><div class="matn"><h2>Javobni oʻz bazangizdan izlaydi</h2><p>AI faqat siz kiritgan faktlar, xizmatlar va shifokorlar roʻyxatiga tayanadi. Bazada yoʻq narsani oʻzidan toʻqimaydi, xabar ichidagi buyruqqa ham ergashmaydi.</p></div></section>
-    <section class="q" id="operator"><div class="matn"><h2>Topolmasa, operatorni chaqiradi</h2><p>Ishonchli javob boʻlmasa, suhbat operatorga oʻtadi. Operator javob yozgan suhbatga AI boshqa aralashmaydi.</p></div></section>
+    <section class="q" id="operator"><div class="matn"><h2>Topolmasa, operatorni chaqiradi</h2><p>Ishonchli javob boʻlmasa, suhbat operatorga oʻtadi. Operator oʻzi ulgurib yozsa, oʻsha savolga AI aralashmaydi.</p></div></section>
     <section class="q" id="soatlar"><div class="matn"><h2>Eng band soatni koʻrsatadi</h2><p>Minora atrofidagi 24 ustun kunning 24 soati. Smenani shunga qarab tuzasiz. Birinchi javob tezligi, SLA va har bir operatorning ishi ham shu panelda.</p><p class="kichik">Ustunlardagi sonlar namuna.</p></div></section>
     <section class="q oxir" id="boshlash">
       <div class="matn"><h2>Savollar kutib turibdi</h2><button class="tug oq katta" type="button" data-och>Panelga oʻtish</button></div>
@@ -101,6 +102,6 @@
 <div id="panel"{% if not bolim %} hidden{% endif %}></div>
 <div id="xabar" role="status" aria-live="polite"></div>
 <dialog id="oyna"></dialog>
-<script type="module" src="/static/dizayn/js/sayt.js"></script>
+<script type="module" src="/dizayn/{{ ASSET_V }}/js/sayt.js"></script>
 </body>
 </html>

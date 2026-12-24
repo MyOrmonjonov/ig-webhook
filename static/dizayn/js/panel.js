@@ -15,10 +15,12 @@ const NAV = [['inbox', '/', 'Inbox', 'inbox'], ['bilim', '/kb', 'Bilim bazasi', 
 export const YOLLAR = Object.fromEntries(NAV.map(n => [n[1], n[0]]));
 const BITTA = ['bilim', 'ai', 'javobsiz', 'sharhlar'];                              // bularda "barcha akkauntlar" boʻlmaydi: har akkauntniki alohida
 
-export function panel({ root, sahna, ism, rol, bor, ot }) {
-  const nav = NAV.filter(n => bor.includes(n[0])), ochilgan = {}; let joriy = null;
+/* Huquqlar serverdan keladi (app.py: dizayn_menyusi). Bu faqat koʻrinish, ruxsatni har soʻrovda serverning oʻzi tekshiradi.
+   rahbar: statistika, operatorlar, sinxronlash. boshqaruv: bilim bazasi va AI. platforma: hamma klinikaga taalluqli sozlamalar. */
+export function panel({ root, sahna, ism, bor, huquq, ot }) {
+  const nav = NAV.filter(n => bor.includes(n[0])), sigadi = nav.length < 5, ochilgan = {}; let joriy = null;
   const P = {
-    ish: null, kor: '', sahna, ism, admin: rol === 'admin', akk: eslab('inbox_account'), AKK: [], sla: 0, tayyor: null,
+    ish: null, kor: '', sahna, ism, rahbar: huquq.includes('rahbar'), boshqaruv: huquq.includes('boshqaruv'), platforma: huquq.includes('platforma'), akk: eslab('inbox_account'), AKK: [], sla: 0, tayyor: null,
     bitta: () => P.akk || String(P.AKK[0]?.id || ''), akkTanla, chaqiruv, aloqa,
     qayta() { boshla(); const k = P.kor; P.kor = ''; api.och(k); }
   };
@@ -33,7 +35,7 @@ export function panel({ root, sahna, ism, rol, bor, ot }) {
     const tan = id => `<span class="tan" hidden><select id="${id}" data-akk aria-label="Akkaunt"></select>${ik('past')}</span>`;
     root.innerHTML = `<div class="tuy">${tamga}${tan('akk-t')}<b class="tuy-n">Ijtimoiy Javob Markazi</b></div>
     <aside class="yon"><a class="nom" href="/">${tamga}<span>Ijtimoiy Javob Markazi</span></a>${tan('akk-y')}
-      <nav aria-label="Boʻlimlar"${nav.length < 2 ? ' class="oz"' : ''}>${nav.map(([id, y, n, i, kop]) => `<a href="${y}" data-b="${id}"${kop ? ' class="kop"' : ''} title="${n}">${ik(i)}<span>${n}</span>${id === 'inbox' ? '<b class="son-b" hidden></b>' : ''}</a>`).join('')}<button class="faqat-tor" type="button" data-a="yana">${ik('yana')}<span>Yana</span></button></nav>
+      <nav aria-label="Boʻlimlar" style="--n:${nav.filter(n => sigadi || !n[4]).length + 1}">${nav.map(([id, y, n, i, kop]) => `<a href="${y}" data-b="${id}"${kop && !sigadi ? ' class="kop"' : ''} title="${n}">${ik(i)}<span>${n}</span>${id === 'inbox' ? '<b class="son-b" hidden></b>' : ''}</a>`).join('')}<button class="faqat-tor" type="button" data-a="yana">${ik('yana')}<span>Yana</span></button></nav>
       <div class="men"><p class="kichik" id="aloqa">Ulanmoqda</p><div class="qat"><span class="kim"><span class="av">${h(ism.slice(0, 2).toUpperCase())}</span><b>${h(ism)}</b></span><button class="dum" type="button" data-a="mavzu" aria-label="Mavzuni almashtirish">${ik('oy')}</button><button class="dum" type="button" data-a="chiq" aria-label="Chiqish">${ik('chiq')}</button></div></div></aside>
     <main class="ish" id="ish"></main>`;
     P.ish = $('#ish', root); chizAkk();
@@ -41,7 +43,7 @@ export function panel({ root, sahna, ism, rol, bor, ot }) {
   function chizAkk() {
     const bitta = BITTA.includes(P.kor), v = bitta ? P.bitta() : P.akk, kop = P.AKK.length > 1;
     $$('[data-akk]', root).forEach(s => { s.innerHTML = (bitta ? '' : '<option value="">Barcha akkauntlar</option>') + P.AKK.map(a => `<option value="${a.id}">${h(a.label)}</option>`).join(''); s.value = v; s.parentNode.hidden = !kop; });
-    const n = $('.tuy-n', root); if (n) n.hidden = kop;
+    const n = $('.tuy-n', root); if (n) { n.hidden = kop; if (P.AKK.length === 1) n.textContent = P.AKK[0].label; }
   }
   function akkTanla(v) { P.akk = String(v || ''); eslat('inbox_account', P.akk); oldingi = null; chizAkk(); joriy?.akkaunt?.(); chaqiruv(); }
   function aloqa(bor) { const a = $('#aloqa', root); if (!a) return; a.dataset.h = bor ? 'bor' : 'yoq'; const t = bor ? 'Ulandi' : 'Server javob bermayapti'; if (a.textContent !== t) a.textContent = t; }
@@ -66,7 +68,7 @@ export function panel({ root, sahna, ism, rol, bor, ot }) {
   const UMUMIY = {
     chiq() { location.href = '/logout'; },
     mavzu() { const r = document.documentElement, qora = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches; r.dataset.theme = qora ? 'light' : 'dark'; eslat('theme', r.dataset.theme); },
-    yana() { oyna(`<h2>${nav.some(n => n[4]) ? 'Boshqa boʻlimlar' : h(ism)}</h2><div class="tanlov">${nav.filter(n => n[4]).map(([, y, n, i]) => `<a class="tug sokin" href="${y}" data-bekor>${ik(i)}${n}</a>`).join('')}<button class="tug sokin" type="button" data-a="mavzu">${ik('oy')}Mavzuni almashtirish</button><button class="tug sokin" type="button" data-a="chiq">${ik('chiq')}Chiqish</button></div>`); }
+    yana() { oyna(`<h2>${sigadi ? h(ism) : 'Boshqa boʻlimlar'}</h2><div class="tanlov">${nav.filter(n => n[4] && !sigadi).map(([, y, n, i]) => `<a class="tug sokin" href="${y}" data-bekor>${ik(i)}${n}</a>`).join('')}<button class="tug sokin" type="button" data-a="mavzu">${ik('oy')}Mavzuni almashtirish</button><button class="tug sokin" type="button" data-a="chiq">${ik('chiq')}Chiqish</button></div>`); }
   };
   document.addEventListener('click', e => {
     if (e.target.closest('.son-b') && root.contains(e.target)) { e.preventDefault(); e.stopPropagation(); if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); return ot('/?view=escalated'); }

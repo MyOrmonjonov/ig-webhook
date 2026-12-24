@@ -8,9 +8,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="/static/style.css">
-<link rel="stylesheet" href="/static/stats.css">
-<link rel="stylesheet" href="/static/kb.css">
+<link rel="stylesheet" href="/static/style.css?v={{ ASSET_V }}">
+<link rel="stylesheet" href="/static/stats.css?v={{ ASSET_V }}">
+<link rel="stylesheet" href="/static/kb.css?v={{ ASSET_V }}">
 </head>
 <body class="stats-body">
 
@@ -33,6 +33,7 @@
         Inbox
         <span class="nav-badge" id="escalatedBadge" hidden>0</span>
       </a>
+      {% if role == 'admin' or is_account_owner %}
       <a class="side-link active" href="/kb">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
         Bilim bazasi
@@ -41,6 +42,16 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 4.9L5 9l4.9 1.9L12 16l1.9-5.1L19 9l-5.1-2.1Z"/></svg>
         AI sozlamalari
       </a>
+      <a class="side-link" href="/unanswered">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        Javobsiz savollar
+      </a>
+      {% endif %}
+      <a class="side-link" href="/reviews">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17.75l-6.172 3.245 1.179-6.873L2 9.306l6.9-1.002L12 2l3.1 6.304 6.9 1.002-5.007 4.816 1.179 6.873z"/></svg>
+        Google sharhlar
+      </a>
+      {% if role == 'admin' %}
       <a class="side-link" href="/users">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         Operatorlar
@@ -49,6 +60,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
         Statistika
       </a>
+      {% endif %}
     </nav>
     <div class="sidebar-foot">
       <div class="user-row">
@@ -175,8 +187,8 @@
 
 </div>
 
-<script src="/static/theme.js"></script>
-<script src="/static/notify.js"></script>
-<script src="/static/kb.js"></script>
+<script src="/static/theme.js?v={{ ASSET_V }}"></script>
+<script src="/static/notify.js?v={{ ASSET_V }}"></script>
+<script src="/static/kb.js?v={{ ASSET_V }}"></script>
 </body>
 </html>

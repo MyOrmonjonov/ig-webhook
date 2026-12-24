@@ -45,6 +45,7 @@ td small{display:block;margin-top:3px;color:var(--matn2);font-size:14.5px;line-h
 tr.top{animation:chaq 1.6s}
 #brx td.r{white-space:normal;max-width:300px}
 .op-q{max-width:340px;margin-bottom:10px}
+@media(min-width:881px){.qosh.rolsiz{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}}
 .sozi{max-width:420px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .nat .saq{font-weight:600;color:var(--asos);text-decoration:underline;text-underline-offset:4px}
 
@@ -56,6 +57,10 @@ tr.top{animation:chaq 1.6s}
 .kpi.ikki{grid-template-columns:repeat(4,1fr);margin:34px 0 0}.kpi.ikki div:first-child b{font-size:30px;line-height:1.1}.kpi.ikki div:first-child b.uzun{font-size:24px;line-height:1.35}
 #norozi{scroll-margin-top:0}
 
+/* faqat oʻqish uchun surgich */
+input[type=range]:disabled{opacity:.55;cursor:default}
+.x .organdi{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:2px 10px;font-size:14px;color:var(--firuza-t)}.x .organdi .saq{padding:4px 0}
+
 @media(max-width:1120px){.kpi.ikki{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi.ikki div:first-child{grid-column:auto;border-bottom:0}.kpi.ikki div:nth-child(even){padding-left:20px;border-left:1px solid var(--chiz)}.kpi.ikki div:nth-child(odd){padding-left:0;border-left:0}.kpi.ikki div:nth-child(n+3){border-top:1px solid var(--chiz)}}
-@media(max-width:880px){.yon nav.oz{grid-template-columns:repeat(2,minmax(0,1fr))}.tuy{min-height:64px}}
+@media(max-width:880px){.yon nav{grid-template-columns:repeat(var(--n,5),minmax(0,1fr))}.tuy{min-height:64px}}
 @media(max-width:640px){.kpi.ikki b,.kpi.ikki div:first-child b{font-size:25px}.kpi b.uzun,.kpi.ikki div:first-child b.uzun{font-size:20px}.stack td>div:not(.ama){text-align:right}.stack td[data-l="Xizmat"],.stack td[data-l="Shifokor"],.stack td[data-l="Nima degan"]{display:block;text-align:left}.stack td[data-l="Xizmat"]::before,.stack td[data-l="Shifokor"]::before{display:none}.stack td[data-l="Xizmat"]>div,.stack td[data-l="Shifokor"]>div,.stack td[data-l="Nima degan"]>div{text-align:left}#brx td.r{max-width:none}}
