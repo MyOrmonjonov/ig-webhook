@@ -102,5 +102,32 @@
 <div id="xabar" role="status" aria-live="polite"></div>
 <dialog id="oyna"></dialog>
 <script type="module" src="/static/dizayn/js/sayt.js?v={{ ASSET_V }}"></script>
+<script>
+/* Yon-tomonga suriladigan qatorlar (kanal tugmalari, post kartochkalari):
+   sichqoncha gʻildiragi ularni suradi. Shablon ichida turibdi, chunki dizayn
+   modullari brauzerda keshlanadi va yangilanish darhol yetib bormaydi —
+   shablon esa har safar serverdan keladi.
+   Hodisa hujjat darajasida ushlanadi: qator qayta chizilganda qayta ulash
+   shart emas. */
+(function () {
+  var QATOR = '.kanal, .postlar';
+  function qator(e) { return e.target.closest && e.target.closest(QATOR); }
+  document.addEventListener('wheel', function (e) {
+    var q = qator(e);
+    if (!q || e.deltaX || !e.deltaY) return;
+    if (q.scrollWidth <= q.clientWidth) return;
+    q.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
+  function belgi(q) {
+    if (q.scrollLeft + q.clientWidth >= q.scrollWidth - 2) q.setAttribute('data-oxiri', '');
+    else q.removeAttribute('data-oxiri');
+  }
+  document.addEventListener('scroll', function (e) { var q = qator(e); if (q) belgi(q); }, true);
+  new MutationObserver(function () {
+    document.querySelectorAll(QATOR).forEach(belgi);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
 </body>
 </html>
