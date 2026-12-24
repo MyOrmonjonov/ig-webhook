@@ -593,7 +593,30 @@ def update_kb_fact(fact_id: int, label: str, keywords: str, answer: str):
 
 
 def delete_kb_fact(fact_id: int):
+    """Faktni o'chiradi. Fakt operator javobidan avtomatik o'rganilgan bo'lsa
+    (auto_learn_fact_from_reply), unga bog'langan savol ham bor.
+
+    REGRESSIYA: bu bog'lanish (learned_fact_id) hisobga olinmagani uchun
+    bunday faktni o'chirish FOREIGN KEY xatosi bilan 500 berardi, yopilmay
+    qolgan ulanish esa bazani yozishga qulflab turardi — shu payt kelgan
+    mijoz xabarlari saqlanmay qolishi mumkin edi.
+
+    O'chirilgan fakt — noto'g'ri o'rganilgan fakt. Shuning uchun savol yana
+    "Javobsiz savollar" ro'yxatiga qaytadi, lekin suhbatdan uziladi: aks holda
+    operatorning shu suhbatdagi keyingi istalgan gapi yana shu savolning
+    javobi sifatida o'rganilib ketardi."""
     conn = get_conn()
+    conn.execute(
+        "UPDATE unanswered_question_groups SET resolved=0, resolved_at=NULL WHERE EXISTS ("
+        "  SELECT 1 FROM unanswered_questions uq WHERE uq.learned_fact_id=? "
+        "  AND uq.ig_account_id=unanswered_question_groups.ig_account_id "
+        "  AND uq.norm_text=unanswered_question_groups.norm_text)",
+        (fact_id,),
+    )
+    conn.execute(
+        "UPDATE unanswered_questions SET learned_fact_id=NULL, conversation_id=NULL WHERE learned_fact_id=?",
+        (fact_id,),
+    )
     conn.execute("DELETE FROM kb_facts WHERE id=?", (fact_id,))
     conn.commit()
     conn.close()
@@ -1737,7 +1760,11 @@ def list_users():
 
 
 def delete_user(user_id: int):
+    """REGRESSIYA: akkauntga mahkamlangan foydalanuvchini o'chirish
+    user_ig_accounts'dagi bog'lama tufayli FOREIGN KEY xatosi bilan 500
+    berardi — klinika egasi o'z operatorini umuman o'chira olmasdi."""
     conn = get_conn()
+    conn.execute("DELETE FROM user_ig_accounts WHERE user_id=?", (user_id,))
     conn.execute("DELETE FROM users WHERE id=?", (user_id,))
     conn.commit()
     conn.close()

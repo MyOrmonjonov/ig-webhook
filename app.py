@@ -117,6 +117,20 @@ def current_account_id() -> int | None:
     return request.args.get("account", type=int)
 
 
+def visible_account_ids() -> list[int]:
+    """So'rov qamrab oladigan akkauntlar: bittasi tanlangan bo'lsa — o'sha,
+    "Barcha akkauntlar" bo'lsa — foydalanuvchiga OCHIQ bo'lganlarining hammasi.
+
+    /conversations'dagi qoidaning o'zi: hidden_from_operators bilan yashirilgan
+    akkaunt platforma adminiga ham ko'rinmaydi. Mijoz xabarining MATNI yoki
+    suhbatlar soni qaytariladigan joyda "hammasi" shu ro'yxat orqali olinadi."""
+    user_id, role = session.get("user_id"), session.get("role")
+    account_id = current_account_id()
+    if account_id is not None:
+        return [account_id] if db.can_access_ig_account(user_id, role, account_id) else []
+    return [a["id"] for a in db.accessible_ig_accounts(user_id, role)]
+
+
 def resolve_account_from_body(body) -> int | None:
     """POST tanasidagi akkaunt raqami — mijoz uchun baribir sessiyadan olinadi."""
     bound = db.get_user_account_id(session.get("user_id"))
@@ -1519,8 +1533,7 @@ def api_close(conversation_id: int):
 @app.get("/conversations/escalated-count")
 @login_required
 def api_escalated_count():
-    account_id = current_account_id()
-    return jsonify({"count": db.get_escalated_count(account_id)})
+    return jsonify({"count": sum(db.get_escalated_count(a) for a in visible_account_ids())})
 
 
 @app.get("/stats")
@@ -1552,16 +1565,16 @@ def api_stats():
 @login_required
 @admin_required
 def api_complaints():
-    account_id = current_account_id()
-    return jsonify([dict(r) for r in db.get_recent_complaints(ig_account_id=account_id)])
+    rows = [dict(r) for a in visible_account_ids() for r in db.get_recent_complaints(ig_account_id=a)]
+    return jsonify(sorted(rows, key=lambda r: r["sent_at"] or "", reverse=True)[:25])
 
 
 @app.get("/stats/flagged")
 @login_required
 @admin_required
 def api_flagged():
-    account_id = current_account_id()
-    return jsonify([dict(r) for r in db.get_flagged_messages(ig_account_id=account_id)])
+    rows = [dict(r) for a in visible_account_ids() for r in db.get_flagged_messages(ig_account_id=a)]
+    return jsonify(sorted(rows, key=lambda r: r["id"], reverse=True)[:20])
 
 
 @app.get("/settings/ai")
@@ -1810,8 +1823,12 @@ def api_get_sla():
 
 @app.post("/settings/sla")
 @login_required
-@admin_required
+@platform_admin_required
 def api_set_sla():
+    # SLA muddati BARCHA klinikalar uchun bitta (settings jadvalida), xuddi
+    # ai_delay_seconds kabi. Shuning uchun klinika egasi (owner) emas, faqat
+    # platforma admini o'zgartiradi — aks holda bitta klinika egasi hamma
+    # klinikaning "kech qoldi" hisobini o'zgartirib yuborardi.
     body = request.get_json(force=True)
     minutes = body.get("minutes")
     try:
