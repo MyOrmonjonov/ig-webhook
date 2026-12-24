@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import logging
+import mimetypes
 import os
 import re
 import sys
@@ -28,6 +29,7 @@ log = logging.getLogger("ijm")
 import requests
 from dotenv import load_dotenv
 from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from jinja2 import ChoiceLoader, FileSystemLoader
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
@@ -81,6 +83,96 @@ def admin_required(view):
             return redirect(url_for("index"))
         return view(*args, **kwargs)
     return wrapped
+
+
+# ---------------------------------------------------------------------------
+# Yangi dizayn: ko'rinishi templates/dizayn/ va static/dizayn/ ichida.
+#
+# Eski sahifalar joyida turibdi va route'lar, ruxsatlar, API o'zgarmagan —
+# render_template() shunchaki bir xil nomli shablonni AVVAL templates/dizayn/
+# dan qidiradi. Eski ko'rinishga qaytish uchun .env'ga DIZAYN=eski deb yozib,
+# qayta ishga tushirish kifoya.
+# ---------------------------------------------------------------------------
+if os.environ.get("DIZAYN", "yangi").strip().lower() != "eski":
+    app.jinja_loader = ChoiceLoader([
+        FileSystemLoader(os.path.join(app.root_path, "templates", "dizayn")),
+        app.jinja_loader,
+    ])
+    # Windows'da .js ko'pincha "text/plain" bo'lib ketadi va brauzer ES modulni
+    # ochmaydi (panel bo'm-bo'sh qoladi); .woff2 va .webp esa Docker'dagi
+    # python:slim'da umuman tanilmaydi. Shuning uchun turlarini o'zimiz aytamiz.
+    for _tur, _kengaytma in (("text/javascript", ".js"), ("font/woff2", ".woff2"), ("image/webp", ".webp")):
+        mimetypes.add_type(_tur, _kengaytma)
+
+# Panel menyusi: sahifa manzili -> dizayndagi bo'lim nomi.
+DIZAYN_BOLIMLARI = {
+    "/": "inbox", "/kb": "bilim", "/ai": "ai", "/unanswered": "javobsiz",
+    "/reviews": "sharhlar", "/users": "operatorlar", "/stats": "statistika",
+}
+
+
+@app.context_processor
+def dizayn_menyusi():
+    """Menyuda faqat shu serverda BOR sahifalar ko'rinadi, operatorga esa faqat
+    Inbox. Ruxsatni baribir @admin_required tekshiradi — bu faqat ko'rinish."""
+    if session.get("role") != "admin":
+        return {"dizayn_bolimlar": "inbox"}
+    manzillar = {r.rule for r in app.url_map.iter_rules()}
+    return {"dizayn_bolimlar": " ".join(b for m, b in DIZAYN_BOLIMLARI.items() if m in manzillar)}
+
+
+@app.post("/settings/kb-test")
+@login_required
+@admin_required
+def api_kb_test():
+    """Bilim bazasidagi "Savolni sinab ko'ring" oynasi: mijoz shunday yozsa,
+    qanday javob ketishini ko'rsatadi. Hech kimga xabar yubormaydi, bazaga
+    yozmaydi. Tekshirish tartibi try_ai_auto_reply() bilan BIR XIL bo'lishi
+    shart — o'sha yerda tartib o'zgarsa, bu yerda ham o'zgartiring."""
+    body = request.get_json(force=True)
+    text = (body.get("text") or "").strip()[:1000]
+    account = db.get_ig_account(body.get("account")) if body.get("account") else None
+    if not text or not account:
+        return jsonify({"error": "text va account majburiy"}), 400
+
+    def natija(answer: str, source: str, to_operator: bool = False):
+        return jsonify({"answer": answer, "source": source, "to_operator": to_operator})
+
+    if is_reaction_only(text) and not is_callback_request(text):
+        return natija("", "Faqat emoji yoki stiker, savol emas: AI jim turadi")
+    if is_greeting_only(text):
+        return natija((account["greeting_reply"] or "").strip() or DEFAULT_GREETING_REPLY, "Salomlashish matni")
+    if is_callback_request(text):
+        return natija(DEFAULT_CALLBACK_REPLY, "Mijoz qo'ng'iroq so'ragan", True)
+
+    service = db.match_kb_service(text, account["id"])
+    if service:
+        desc = f" {service['description']}" if service["description"] else ""
+        price = (service["price"] or "").strip()
+        if price:
+            return natija(f"{service['name']} narxi — {price}.{desc}", f"Xizmatlar: {service['name']}")
+        template = (account["price_unknown_reply"] or "").strip() or DEFAULT_PRICE_UNKNOWN_REPLY
+        return natija(template.replace("{xizmat}", service["name"]) + desc,
+                      f"Xizmatlar: {service['name']}, narxi kiritilmagan")
+    doctor = db.match_kb_doctor(text, account["id"])
+    if doctor:
+        return natija(f"{doctor['full_name']} — ish vaqti: {doctor['schedule']}.", f"Shifokorlar: {doctor['full_name']}")
+    fact = db.match_kb_fact(text, account["id"])
+    if fact:
+        return natija(fact["answer"], f"Faktlar: {fact['label']}")
+
+    sabab = "Bazada mos javob topilmadi"
+    if llm.enabled():
+        try:
+            answer, asos = build_kb_reply(account, text)
+            if answer:
+                return natija(answer, f"AI butun bazani o'qib yozdi. {asos}".strip())
+            sabab = asos or sabab
+        except llm.LLMError as e:
+            log.warning("[KB-TEST] LLM xatosi: %s", e)
+            sabab = "AI xizmati hozir javob bermadi"
+    return natija((account["fallback_reply"] or "").strip() or DEFAULT_FALLBACK_REPLY, sabab, True)
+
 
 
 def verify_signature(raw_body: bytes, signature_header: str | None) -> bool:
