@@ -223,6 +223,22 @@ button{ cursor:pointer; }
   .mobile-nav-toggle{ display:inline-flex !important; }
 }
 
+/* ---------- Telefon: suhbatlar royxati va chat panelini bitta-bittadan
+   korsatish (ikkalasi yonma-yon sigmaydi). Ochiq suhbat bolmaganda royxat
+   tolik ekranni egallaydi; suhbat ochilganda esa chat tolik ekranga
+   chiqadi, "orqaga" tugmasi bilan royxatga qaytiladi — WhatsApp Web'dagi
+   kabi tanish naqsh. ---------- */
+@media (max-width: 880px){
+  .layout{ position:relative; }
+  .inbox{ width:100%; }
+  .thread{ display:none; }
+  .layout.thread-open .inbox{ display:none; }
+  .layout.thread-open .thread{ display:flex; width:100%; }
+  .thread-back-btn{ display:inline-flex; }
+  .thread-head{ padding:12px 14px; }
+  .thread-body{ padding:16px 14px; }
+}
+
 /* ---------- Top bar (legacy, kept for login) ---------- */
 .topbar{
   height:52px;
@@ -635,8 +651,19 @@ img.avatar{ object-fit:cover; background:var(--neutral-soft); }
   border-bottom:1px solid var(--border);
   background:var(--surface);
 }
-.thread-head-info{ display:flex; align-items:center; gap:12px; }
-.thread-name{ font-weight:600; font-size:0.95rem; }
+.thread-back-btn{
+  display:none;
+  width:32px; height:32px; flex-shrink:0;
+  align-items:center; justify-content:center;
+  border:1px solid var(--border);
+  background:var(--surface);
+  border-radius:var(--radius-sm);
+  color:var(--ink-muted);
+  margin-right:10px;
+}
+.thread-back-btn svg{ width:18px; height:18px; }
+.thread-head-info{ display:flex; align-items:center; gap:12px; min-width:0; }
+.thread-name{ font-weight:600; font-size:0.95rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .thread-meta{ font-family:"IBM Plex Mono", monospace; font-size:0.72rem; color:var(--ink-faint); margin-top:2px; }
 .thread-head-actions{ display:flex; align-items:center; gap:10px; }
 

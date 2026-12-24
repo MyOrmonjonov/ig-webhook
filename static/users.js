@@ -108,6 +108,12 @@ async function wireAccountSelect() {
     const accounts = await (await fetch("/accounts")).json();
     sel.innerHTML = `<option value="">Barcha akkauntlar</option>` +
       accounts.map((a) => `<option value="${a.id}">${a.label}</option>`).join("");
+    // Bitta akkauntli mijozga tanlash elementi ko'rsatilmaydi.
+    if (accounts.length <= 1) {
+      const sw = sel.closest(".account-switch");
+      if (sw) sw.style.display = "none";
+    }
+
     let saved = "";
     try { saved = localStorage.getItem("inbox_account") || ""; } catch (_) { /* yo'q */ }
     if (saved && accounts.some((a) => String(a.id) === saved)) sel.value = saved;

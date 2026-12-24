@@ -1,4 +1,5 @@
 import difflib
+import json
 import os
 import re
 import sqlite3
@@ -67,6 +68,19 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Ba'zi operatorlar FAQAT belgilangan IG akkaunt(lar)ni ko'rishi/ishlatishi
+-- kerak bo'lishi mumkin (masalan bitta shifokorning shaxsiy sahifasi).
+-- Bu jadvalda hech qanday qatori yo'q user — odatdagidek, yashirin
+-- (hidden_from_operators) BO'LMAGAN barcha akkauntlarni ko'radi. Bu yerda
+-- kamida bitta qatori bo'lgan user esa FAQAT shu yerda ko'rsatilgan
+-- akkauntlarni ko'radi (boshqa hammasi, hatto yashirin bo'lmaganlari ham,
+-- undan yashiriladi).
+CREATE TABLE IF NOT EXISTS user_ig_accounts (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    ig_account_id INTEGER NOT NULL REFERENCES ig_accounts(id),
+    PRIMARY KEY (user_id, ig_account_id)
+);
+
 CREATE TABLE IF NOT EXISTS kb_facts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     label TEXT NOT NULL,             -- masalan "Ish vaqti" — admin panelda ko'rinadigan nom
@@ -124,6 +138,41 @@ CREATE TABLE IF NOT EXISTS customer_flags (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_customer_flags_complaint ON customer_flags(is_complaint);
+
+-- AI bilim bazasidan ishonchli javob topa olmagan HAQIQIY mijoz savollari
+-- shu yerga yoziladi (reaksiya/salom/aloqasiz xabarlar emas — faqat
+-- "operatorga" yoki "bo'sh javob" holatlari). Maqsad: akkaunt egasi/admin
+-- bu ro'yxatni vaqti-vaqti bilan ko'rib, klinikaga yuborib, javoblarni
+-- bilim bazasiga qo'shib borishi. norm_text orqali bir xil savolning
+-- takroriy nusxalari guruhlanadi (_norm() bilan bir xil normalizatsiya).
+CREATE TABLE IF NOT EXISTS unanswered_questions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ig_account_id INTEGER NOT NULL REFERENCES ig_accounts(id),
+    conversation_id INTEGER REFERENCES conversations(id),
+    customer_message_id INTEGER,
+    customer_text TEXT NOT NULL,
+    norm_text TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    -- Operator shu savolga keyinroq qo'lda javob yozsa, shu javobdan
+    -- AVTOMATIK yangi kb_fact yaratiladi (quyida auto_learn_fact_from_reply)
+    -- — bu ustun o'sha faktning ID'sini saqlaydi, shu savol IKKINCHI
+    -- marta o'rganilib (dublikat fakt yaratib) ketmasligi uchun.
+    learned_fact_id INTEGER REFERENCES kb_facts(id)
+);
+CREATE INDEX IF NOT EXISTS idx_unanswered_account ON unanswered_questions(ig_account_id, norm_text);
+
+-- Har bir noyob savol-guruh (ig_account_id + norm_text) uchun "ko'rib
+-- chiqildi/hal qilindi" bayrog'i — xuddi shu savol keyinroq yana kelsa,
+-- ro'yxatda qayta "yangi" bo'lib chiqishi uchun, resolve qilinganda ham
+-- raw loglar o'chirilmaydi (tarix saqlanadi), faqat bu jadvaldagi bayroq
+-- o'zgaradi.
+CREATE TABLE IF NOT EXISTS unanswered_question_groups (
+    ig_account_id INTEGER NOT NULL REFERENCES ig_accounts(id),
+    norm_text TEXT NOT NULL,
+    resolved INTEGER NOT NULL DEFAULT 0,
+    resolved_at TEXT,
+    PRIMARY KEY (ig_account_id, norm_text)
+);
 """
 
 DEFAULT_SLA_MINUTES = 15
@@ -156,18 +205,181 @@ def get_sla_minutes() -> int:
     return int(get_setting("sla_minutes", str(DEFAULT_SLA_MINUTES)))
 
 
-def get_ai_delay_seconds() -> int:
+def get_ai_delay_seconds(ig_account_id: int | None = None) -> int:
     """AI javob berishdan oldin operatorga necha soniya imkon berishi.
 
     0 = darhol javob beradi. Bu kutish faqat operator AYNI PAYTDA javob
     yozayotgan holatni ushlash uchun — operator allaqachon javob yozgan
     suhbatlarda AI umuman qatnashmaydi (buni kutish emas, alohida qoida
-    hal qiladi)."""
+    hal qiladi). `ig_account_id` berilsa va shu akkauntda o'zining
+    qiymati (override) sozlangan bo'lsa — umumiy sozlama o'rniga o'sha
+    ishlatiladi (masalan operatorsiz, faqat AI bilan ishlaydigan akkaunt)."""
+    if ig_account_id is not None:
+        acc = get_ig_account(ig_account_id)
+        if acc is not None and acc["ai_delay_seconds_override"] is not None:
+            return int(acc["ai_delay_seconds_override"])
     return int(get_setting("ai_delay_seconds", str(DEFAULT_AI_DELAY_SECONDS)))
 
 
 def set_ai_delay_seconds(seconds: int):
     set_setting("ai_delay_seconds", str(max(0, int(seconds))))
+
+
+def set_account_ai_delay_override(ig_account_id: int, seconds: int | None):
+    """None — umumiy sozlamadan foydalanadi (standart)."""
+    conn = get_conn()
+    conn.execute(
+        "UPDATE ig_accounts SET ai_delay_seconds_override=? WHERE id=?",
+        (None if seconds is None else max(0, int(seconds)), ig_account_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def log_unanswered_question(ig_account_id: int, conversation_id: int | None, customer_message_id: int | None, text: str):
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO unanswered_questions (ig_account_id, conversation_id, customer_message_id, customer_text, norm_text) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (ig_account_id, conversation_id, customer_message_id, text, _norm(text)),
+    )
+    conn.commit()
+    conn.close()
+
+
+def list_unanswered_questions(ig_account_id: int, include_resolved: bool = False):
+    """Savollarni norm_text bo'yicha guruhlab qaytaradi: har bir noyob savol uchun
+    eng so'nggi aslicha matn, necha marta takrorlangani, birinchi/oxirgi sana va
+    hal qilingan-qilinmaganligi."""
+    conn = get_conn()
+    rows = conn.execute(
+        """
+        SELECT uq.norm_text,
+               COUNT(*) AS occurrences,
+               MIN(uq.created_at) AS first_seen,
+               MAX(uq.created_at) AS last_seen,
+               COALESCE(g.resolved, 0) AS resolved
+        FROM unanswered_questions uq
+        LEFT JOIN unanswered_question_groups g
+          ON g.ig_account_id = uq.ig_account_id AND g.norm_text = uq.norm_text
+        WHERE uq.ig_account_id = ?
+        GROUP BY uq.norm_text
+        ORDER BY last_seen DESC
+        """,
+        (ig_account_id,),
+    ).fetchall()
+    # Har bir guruh uchun vakil matnni (ENG SO'NGGI aslicha yozuv) alohida,
+    # yengil so'rov bilan olamiz — yuqoridagi GROUP BY ichida arbitrary
+    # column tanlash barcha SQLite versiyalarida ishonchli emas.
+    result = []
+    for r in rows:
+        if not include_resolved and r["resolved"]:
+            continue
+        rep = conn.execute(
+            "SELECT customer_text FROM unanswered_questions WHERE ig_account_id=? AND norm_text=? "
+            "ORDER BY id DESC LIMIT 1",
+            (ig_account_id, r["norm_text"]),
+        ).fetchone()
+        result.append({
+            "norm_text": r["norm_text"],
+            "sample_text": rep["customer_text"] if rep else r["norm_text"],
+            "occurrences": r["occurrences"],
+            "first_seen": r["first_seen"],
+            "last_seen": r["last_seen"],
+            "resolved": bool(r["resolved"]),
+        })
+    conn.close()
+    return result
+
+
+def set_unanswered_group_resolved(ig_account_id: int, norm_text: str, resolved: bool):
+    conn = get_conn()
+    if resolved:
+        conn.execute(
+            "INSERT INTO unanswered_question_groups (ig_account_id, norm_text, resolved, resolved_at) "
+            "VALUES (?, ?, 1, datetime('now')) "
+            "ON CONFLICT(ig_account_id, norm_text) DO UPDATE SET resolved=1, resolved_at=datetime('now')",
+            (ig_account_id, norm_text),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO unanswered_question_groups (ig_account_id, norm_text, resolved, resolved_at) "
+            "VALUES (?, ?, 0, NULL) "
+            "ON CONFLICT(ig_account_id, norm_text) DO UPDATE SET resolved=0, resolved_at=NULL",
+            (ig_account_id, norm_text),
+        )
+    conn.commit()
+    conn.close()
+
+
+def get_pending_unanswered_for_conversation(conversation_id: int):
+    """Shu suhbatda AI javob berolmagan, lekin hali hech narsaga
+    o'rganilmagan (learned_fact_id yo'q) ENG SO'NGGI savol."""
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT * FROM unanswered_questions WHERE conversation_id=? AND learned_fact_id IS NULL "
+        "ORDER BY id DESC LIMIT 1",
+        (conversation_id,),
+    ).fetchone()
+    conn.close()
+    return row
+
+
+def auto_learn_fact_from_reply(ig_account_id: int, conversation_id: int, operator_text: str):
+    """Operator (odam) AI javob berolmagan savolga qo'lda javob yozganda,
+    shu savol-javob juftligini AVTOMATIK yangi kb_fact sifatida saqlaydi —
+    admin hech narsa tasdiqlashi SHART emas (foydalanuvchi aniq shunday
+    so'radi: "avtomat bo'lishi kerak, operator aralashishi kerak emas").
+
+    Xavfsizlik uchun ikkita yengil filtr bor (hech narsani BLOKLAMAYDI,
+    faqat ANIQ yaroqsiz holatlarni o'tkazib yuboradi):
+    1. Javob juda qisqa bo'lsa ("ha", "mayli" kabi) — bu umumiy fakt
+       sifatida qayta ishlatish uchun juda kontekstga bog'liq.
+    2. Javobning o'zi savol bilan tugasa — bu hali YAKUNIY javob emas,
+       operator aniqlashtirmoqchi (keyingi xabarda haqiqiy javob keladi,
+       o'sha safar o'rganiladi).
+
+    Qaytaradi: yangi fakt ID'si, yoki hech narsa o'rganilmagan bo'lsa None.
+    """
+    operator_text = (operator_text or "").strip()
+    if len(operator_text) < 15 or operator_text.endswith("?"):
+        return None
+
+    pending = get_pending_unanswered_for_conversation(conversation_id)
+    if not pending:
+        return None
+
+    content_words = [
+        w for w in _words(pending["customer_text"])
+        if _is_identifying(w, 4) and not _is_question_filler(w)
+    ]
+    if not content_words:
+        # Savolning o'zida hech qanday mazmunli (o'ziga xos) so'z yo'q —
+        # bunday faktni kelajakda ishonchli moslashtirib bo'lmaydi.
+        return None
+
+    label = pending["customer_text"].strip()[:80]
+    # MUHIM: so'zlar BITTA ("va") birlashgan iboraga EMAS, balki VERGUL
+    # bilan ajratilgan ALOHIDA kalit so'zlar sifatida saqlanadi (har biri
+    # mustaqil "YOKI" variant). REGRESSIYA: bitta AND'langan iborada barcha
+    # so'z talab qilinganda, real mijoz savoli ko'pincha IKKI sinonim
+    # fe'ldan iborat bo'ladi ("qaytarib berasizlarmi" — "qaytar-" va "ber-"
+    # boshqa-boshqa o'zak), va kelajakda BOSHQA so'z bilan so'ralgan savol
+    # ("qaytariladimi?") bu ikkalasining ikkalasiga ham mos kelmay, fakt
+    # UMUMAN qayta ishlatilmay qolardi. Alohida kalit so'zlar har biri
+    # mustaqil signalning o'zi YETARLI bo'lishini ta'minlaydi.
+    keywords = ",".join(dict.fromkeys(content_words))
+    fact_id = add_kb_fact(label, keywords, operator_text, ig_account_id)
+
+    conn = get_conn()
+    conn.execute(
+        "UPDATE unanswered_questions SET learned_fact_id=? WHERE id=?",
+        (fact_id, pending["id"]),
+    )
+    conn.commit()
+    conn.close()
+    set_unanswered_group_resolved(ig_account_id, pending["norm_text"], True)
+    return fact_id
 
 
 def get_sync_cutoff() -> str | None:
@@ -247,6 +459,81 @@ MIGRATIONS = [
     # deb hisoblanib, soxta SLA-buzilish ogohlantirishi chiqarardi. Shu
     # bayroq orqali bunday suhbatlar "javobsiz" hisobidan chiqarib tashlanadi.
     "ALTER TABLE conversations ADD COLUMN needs_response INTEGER NOT NULL DEFAULT 1",
+    # "Javob topa olmadim, ism-familiya/raqam qoldiring" matni ilgari har doim
+    # o'zbekcha ketardi, mijoz ruscha yozgan bo'lsa ham (real xato). Endi
+    # mijoz tili aniqlanib, mos matn tanlanadi.
+    "ALTER TABLE ig_accounts ADD COLUMN fallback_reply_ru TEXT",
+    # Ba'zi akkauntlar (masalan bitta shifokorning shaxsiy Instagram'i) boshqa
+    # operatorlarga umuman ko'rinmasligi kerak bo'lishi mumkin — faqat admin
+    # ko'radi. Oddiy operatorlarga chiqadigan akkaunt ro'yxatida (/accounts)
+    # shu bayrog'i 1 bo'lgan akkauntlar chiqarib tashlanadi.
+    "ALTER TABLE ig_accounts ADD COLUMN hidden_from_operators INTEGER NOT NULL DEFAULT 0",
+    # Ba'zi akkauntlar (masalan boshqa shifokorning shaxsiy sahifasi) o'zining
+    # ALOHIDA OpenAI hisobidan (alohida to'lov) foydalanishi kerak bo'lishi
+    # mumkin — umumiy .env'dagi LLM_API_KEY'dan emas. Bo'sh bo'lsa, umumiy
+    # kalit ishlatilaveradi (orqaga mos — eski akkauntlar o'zgarmaydi).
+    "ALTER TABLE ig_accounts ADD COLUMN llm_api_key TEXT",
+    # AI kutish vaqti (operatorga ulgurish imkoni) ilgari BARCHA akkauntlar
+    # uchun umumiy edi — lekin ba'zi akkauntda operator umuman kuzatib
+    # turmaydi (masalan bitta shifokorning shaxsiy sahifasi), shunda kutish
+    # faqat mijozni asossiz kutib qo'yadi. NULL — umumiy sozlamadan foydalanadi.
+    "ALTER TABLE ig_accounts ADD COLUMN ai_delay_seconds_override INTEGER",
+    # Ba'zi akkauntlar narx/sifat nisbati uchun BOSHQA modeldan foydalanishi
+    # kerak bo'lishi mumkin (masalan arzonroq model sinovi) — umumiy
+    # .env'dagi LLM_MODEL'dan mustaqil. Bo'sh bo'lsa, umumiy model ishlataveradi.
+    "ALTER TABLE ig_accounts ADD COLUMN llm_model TEXT",
+    # Ba'zi akkauntlar AI bilim bazasidan ishonchli javob topa olmasa,
+    # qotib qolgan "operatorlarimiz bog'lanadi" matnini HAM yubormasdan,
+    # butunlay jim turishni xohlashi mumkin (operator qo'lda ko'rib chiqadi).
+    # 0 (standart) — eski xatti-harakat, fallback matn yuboriladi.
+    "ALTER TABLE ig_accounts ADD COLUMN silent_on_unknown INTEGER NOT NULL DEFAULT 0",
+    # Kalit so'z qidiruvi hech narsa topmaganda ishlatiladigan yo'lni tanlaydi.
+    # 0 (standart) — eski yo'l: model bilim bazasini o'qib, javob MATNINI
+    # o'zi yozadi. Bu yo'l real production'da o'ylab topilgan javoblarga olib
+    # kelgan (bazada yo'q ish vaqtini yozib qo'yish, shaxsiy tibbiy holat
+    # haqida xulosa chiqarish, ichki qoidani oshkor qilish).
+    # 1 — yangi yo'l (kb_selector.py): model faqat "qaysi fakt" degan RAQAMNI
+    # tanlaydi, matn esa bazadan aynan olinadi + ishonchlilik darvozasi va
+    # akkaunt lug'ati tekshiruvi ishlaydi. Har bir akkaunt uchun alohida
+    # yoqiladi, shuning uchun eski akkauntlarning xatti-harakati o'zgarmaydi.
+    "ALTER TABLE ig_accounts ADD COLUMN use_selector_engine INTEGER NOT NULL DEFAULT 0",
+    # Akkaunt butunlay BOSHQA LLM provideridan foydalanishi mumkin (masalan
+    # arzon/bepul vositachi). Ilgari manzil faqat global .env'dan olinardi,
+    # shuning uchun bitta akkauntni boshqa providerga o'tkazish imkonsiz edi.
+    # Bo'sh bo'lsa — umumiy .env'dagi LLM_BASE_URL ishlatiladi.
+    "ALTER TABLE ig_accounts ADD COLUMN llm_base_url TEXT",
+    # Asosiy model ishlamasa (provider band — bepul tarifda "provider capacity
+    # is exhausted", bo'sh javob yoki yaroqsiz JSON) shu model sinab ko'riladi.
+    # Token sarfini oshirmaydi: FAQAT birinchisi ishlamaganda chaqiriladi.
+    "ALTER TABLE ig_accounts ADD COLUMN llm_fallback_model TEXT",
+    # To'liq provider zanjiri (JSON ro'yxat): har biri O'Z manzili, kaliti,
+    # modeli bilan BUTUNLAY BOSHQA provider bo'lishi mumkin (masalan OpenAI
+    # -> Numes (bepul) -> mahalliy Ollama). Bo'sh bo'lsa, yuqoridagi yagona
+    # llm_model/llm_fallback_model ishlatiladi (orqaga mos).
+    "ALTER TABLE ig_accounts ADD COLUMN llm_chain TEXT",
+    # Akkauntga xos ko'p bosqichli savol-javob oqimi (JSON ro'yxat):
+    # har bir element {"trigger": [...], "steps": [...]} — mijoz trigger
+    # iboralaridan birini yozsa, savollar birin-ketin so'raladi, oxirgi
+    # savolga javob kelganda ism/telefon so'raladi (qabulga yozilish
+    # oqimi bilan bir xil yakun). Bo'sh bo'lsa, bu funksiya o'chiq.
+    "ALTER TABLE ig_accounts ADD COLUMN intake_flows TEXT",
+    # AI izoh (comment)larga ham, DMlarga ham javob berardi — ba'zi
+    # akkauntlar uchun bu noto'g'ri: izoh ostidagi SHARH (masalan rahmat
+    # yoki tajriba ulashish, savol emas) ham savol deb tutilib, ALOQASIZ
+    # tayyor javob (masalan "og'riqsiz" matni) yuborilib ketgan real holat
+    # bor edi. Standart — YOQILGAN (eski xatti-harakat saqlanadi), faqat
+    # kerak bo'lgan akkauntda o'chiriladi.
+    "ALTER TABLE ig_accounts ADD COLUMN reply_to_comments INTEGER NOT NULL DEFAULT 1",
+    # Operator qo'lda javob yozganda, o'sha savol-javob AVTOMATIK yangi
+    # kb_fact sifatida o'rganiladi (auto_learn_fact_from_reply) — bu
+    # ustun qaysi savol allaqachon shu tarzda o'rganilganini belgilaydi.
+    "ALTER TABLE unanswered_questions ADD COLUMN learned_fact_id INTEGER REFERENCES kb_facts(id)",
+    # Google Business Profile sharhlarini ko'rish/javob yozish uchun
+    # uchinchi-tomon (SocialAPI.ai) orqali — Google'ning o'z API'si uchun
+    # tasdiqlash talab qilinmaydi. FAQAT kerakli akkauntlarda to'ldiriladi
+    # (hammasi uchun emas) — bo'sh bo'lsa, bu funksiya shunchaki o'chiq.
+    "ALTER TABLE ig_accounts ADD COLUMN google_reviews_api_key TEXT",
+    "ALTER TABLE ig_accounts ADD COLUMN google_reviews_account_id TEXT",
 ]
 
 
@@ -275,6 +562,13 @@ def list_kb_facts(ig_account_id: int):
     rows = conn.execute("SELECT * FROM kb_facts WHERE ig_account_id=? ORDER BY id", (ig_account_id,)).fetchall()
     conn.close()
     return rows
+
+
+def get_kb_fact(fact_id: int):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM kb_facts WHERE id=?", (fact_id,)).fetchone()
+    conn.close()
+    return row
 
 
 def add_kb_fact(label: str, keywords: str, answer: str, ig_account_id: int) -> int:
@@ -326,6 +620,13 @@ def list_kb_services(ig_account_id: int):
     rows = conn.execute("SELECT * FROM kb_services WHERE ig_account_id=? ORDER BY id", (ig_account_id,)).fetchall()
     conn.close()
     return rows
+
+
+def get_kb_service(service_id: int):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM kb_services WHERE id=?", (service_id,)).fetchone()
+    conn.close()
+    return row
 
 
 def add_kb_service(name: str, price: str, description: str, ig_account_id: int, keywords: str = "") -> int:
@@ -457,6 +758,25 @@ _GENERIC_WORDS = {
 }
 
 
+# Savol-qurilish so'zlari ("bilmoqchiman", "bor-yoqligini", "aytib
+# yuboring" kabi) — bular savolning MAVZUSINI emas, shunchaki so'rash
+# SHAKLINI bildiradi. auto_learn_fact_from_reply uchun MUHIM: agar bular
+# ham "mazmunli so'z" deb hisoblansa, yangi o'rganilgan fakt deyarli
+# HECH QACHON qayta mos kelmaydi — chunki kelajakda xuddi shu so'zlar
+# bilan so'ralishi shart emas (masalan "3D rentgeningiz bormi?" o'rniga
+# "3D rentgen bor-yoqligini bilmoqchiman" deb so'ralgan bo'lishi mumkin).
+# Oddiy so'z-ro'yxati YETARLI EMAS (o'zbekcha qo'shimchalar juda ko'p
+# xilma-xil), shuning uchun O'ZAK (prefiks) bo'yicha tekshiriladi.
+_QUESTION_FILLER_ROOTS = [
+    "bilmoqchi", "bilsa", "bilg", "ayt", "yubor", "sora", "degan",
+    "bor-yoq", "boryoq", "yoqligini", "ekanmi", "qani", "qanaqa", "qalay",
+]
+
+
+def _is_question_filler(word: str) -> bool:
+    return any(word.startswith(root) for root in _QUESTION_FILLER_ROOTS)
+
+
 def _is_identifying(word: str, min_len: int) -> bool:
     """So'z biror narsani ANIQLAY oladimi — ya'ni u yetarlicha o'ziga xosmi."""
     return len(word) >= min_len and word not in _GENERIC_WORDS
@@ -550,7 +870,12 @@ def _words_match(name_words, text_words, min_len: int = 5) -> bool:
     return False
 
 
-def match_kb_service(text: str, ig_account_id: int):
+def _kb_service_candidates(text: str, ig_account_id: int):
+    """Mijoz matniga mos kelishi mumkin bo'lgan BARCHA xizmatlarni, har
+    biriga mos kelgan eng aniq kalit so'z/nom belgilari bilan qaytaradi:
+    [(service, score, matched_words), ...]. `score` — mos kelgan kalit
+    so'zdagi so'zlar soni (nom bo'yicha mos kelsa — 0, admin sinonimi
+    bo'yicha mos kelsa — shu sinonimdagi so'zlar soni)."""
     text_words = _words(text)
     conn = get_conn()
     services = conn.execute(
@@ -568,23 +893,66 @@ def match_kb_service(text: str, ig_account_id: int):
             if _is_identifying(w, 4):
                 word_counts[w] = word_counts.get(w, 0) + 1
 
+    candidates = []
     for service in services:
-        # 1) Admin yozgan sinonimlar ("yurak, yurak doktori, kardiolog") —
-        #    bular ko'p so'zli bo'lishi mumkin, shuning uchun to'liq matndan
-        #    qidiriladi.
+        score = None
+        matched_words: set = set()
         for kw in (service["keywords"] or "").split(","):
             kw = _norm(kw.strip())
             if kw and _keyword_phrase_matches(kw, text_words):
-                return service
-        # 2) Sinonim topilmasa, xizmat nomining AJRATUVCHI so'zlari bo'yicha
-        #    (imlo xatolarini kechirib) qidiriladi.
-        name_words = [
-            w for w in _name_words(service["name"])
-            if _is_identifying(w, 4) and word_counts.get(w, 0) == 1
-        ]
-        if name_words and _words_match(name_words, text_words, min_len=4):
-            return service
-    return None
+                kw_words = set(kw.split())
+                if score is None or len(kw_words) > score:
+                    score = len(kw_words)
+                    matched_words = kw_words
+        if score is None:
+            # Sinonim topilmasa, xizmat nomining AJRATUVCHI so'zlari bo'yicha
+            # (imlo xatolarini kechirib) qidiriladi — bu admin kalit so'z
+            # moslashuvidan doim PASTROQ ustunlikka ega (score 0).
+            name_words = [
+                w for w in _name_words(service["name"])
+                if _is_identifying(w, 4) and word_counts.get(w, 0) == 1
+            ]
+            if name_words and _words_match(name_words, text_words, min_len=4):
+                score = 0
+                matched_words = set(name_words)
+        if score is not None:
+            candidates.append((service, score, matched_words))
+    return candidates
+
+
+def match_kb_service(text: str, ig_account_id: int):
+    """ENG ANIQ bitta xizmatni qaytaradi (eski shartnoma — bir nechta
+    joyda ishlatiladi). Bir nechta xizmat mos kelsa, `match_kb_services_all`
+    orqali aniqlangan ro'yxatning birinchisi qaytariladi."""
+    matches = match_kb_services_all(text, ig_account_id)
+    return matches[0] if matches else None
+
+
+def match_kb_services_all(text: str, ig_account_id: int):
+    """Mijoz bir xabarda BIR NECHTA xizmat nomini aytishi mumkin (masalan
+    "Implant S/t va sirkoniy qoplama qancha turadi?") — bular ALOHIDA,
+    bir-biriga aloqasi yo'q xizmatlar bo'lsa, HAR IKKISI qaytarilishi
+    kerak (aks holda mijoz savolining yarmiga javobsiz qoladi).
+
+    REGRESSIYA (real production, dr_muhammadaliy): "Sirkoniy" va "Vinir
+    sirkoniy" IKKI ALOHIDA xizmat, lekin ikkinchisining kalit so'zi
+    birinchisining so'zini o'z ichiga oladi ("vinir sirkoniy" ⊃
+    "sirkoniy"). Bunday holda ENG ANIQ (so'zlari KO'PROQ, ustki to'plam)
+    moslik ustun bo'lishi, kamroq aniq (ustki to'plamga singib ketgan)
+    moslik esa chiqarib tashlanishi kerak — aks holda bitta "vinir
+    sirkoniy" degan xabar ikki xizmat (bir-biriga zid) sifatida
+    qaytarilib ketardi."""
+    candidates = _kb_service_candidates(text, ig_account_id)
+    result = []
+    for service, score, words in candidates:
+        subsumed = any(
+            other_words > words
+            for other_service, other_score, other_words in candidates
+            if other_service["id"] != service["id"]
+        )
+        if not subsumed:
+            result.append(service)
+    return result
 
 
 def list_kb_doctors(ig_account_id: int):
@@ -592,6 +960,13 @@ def list_kb_doctors(ig_account_id: int):
     rows = conn.execute("SELECT * FROM kb_doctors WHERE ig_account_id=? ORDER BY id", (ig_account_id,)).fetchall()
     conn.close()
     return rows
+
+
+def get_kb_doctor(doctor_id: int):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM kb_doctors WHERE id=?", (doctor_id,)).fetchone()
+    conn.close()
+    return row
 
 
 def add_kb_doctor(full_name: str, schedule: str, ig_account_id: int, keywords: str = "") -> int:
@@ -650,11 +1025,28 @@ def match_kb_doctor(text: str, ig_account_id: int):
             if _is_identifying(w, 3):
                 word_counts[w] = word_counts.get(w, 0) + 1
 
+    # Admin kiritgan sinonimlar — bu ATAYLAB qo'yilgan, shuning uchun har doim
+    # tekshiriladi (pastdagi "filial" himoyasi faqat avtomatik ism-moslashtirishga
+    # tegishli).
     for doctor in doctors:
         for kw in (doctor["keywords"] or "").split(","):
             kw = _norm(kw.strip())
             if kw and _keyword_phrase_matches(kw, text_words):
                 return doctor
+
+    # Mijoz "filial" so'zini ishlatgan bo'lsa — bu deyarli har doim FILIAL/JOY
+    # haqida savol (masalan "Oybek filialida KT bormi?"), biror shifokor haqida
+    # emas — hatto filial nomi tasodifan biror shifokorning ismiga mos kelib
+    # qolsa ham. Haqiqiy production xatosi: "Oybek filiali"dagi "Oybek" so'zi
+    # "Yusubbayev Oybek ..." ismli shifokorga avtomatik bog'lanib, mijozga
+    # noto'g'ri (shifokor jadvali) javob ketgan edi. Bilim bazasida filiallar
+    # haqida alohida ma'lumot yo'q, shuning uchun bunday savolni operatorga
+    # qoldirish (yoki AI bilim bazasidan javob izlashi) — noto'g'ri odamga
+    # bog'lab qo'yishdan ANCHA xavfsizroq.
+    if any(w.startswith("filial") for w in text_words):
+        return None
+
+    for doctor in doctors:
         name_words = [
             w for w in _real_name_words(doctor["full_name"])
             if _is_identifying(w, 3) and word_counts.get(w, 0) == 1
@@ -746,14 +1138,56 @@ def set_ig_account_ai_enabled(account_id: int, enabled: bool):
     conn.close()
 
 
-def set_ig_account_replies(account_id: int, greeting: str, fallback: str, price_unknown: str = ""):
+def set_ig_account_reply_to_comments(account_id: int, enabled: bool):
+    """AI post ostidagi izohlarga (comment) javob yozsinmi. DMga bu
+    tegmaydi — faqat 'comment' kanali uchun."""
+    conn = get_conn()
+    conn.execute("UPDATE ig_accounts SET reply_to_comments=? WHERE id=?", (1 if enabled else 0, account_id))
+    conn.commit()
+    conn.close()
+
+
+def set_account_google_reviews(account_id: int, api_key: str, social_account_id: str):
+    """SocialAPI.ai orqali Google Business Profile sharhlariga ulanish."""
     conn = get_conn()
     conn.execute(
-        "UPDATE ig_accounts SET greeting_reply=?, fallback_reply=?, price_unknown_reply=? WHERE id=?",
-        (greeting, fallback, price_unknown, account_id),
+        "UPDATE ig_accounts SET google_reviews_api_key=?, google_reviews_account_id=? WHERE id=?",
+        (api_key.strip(), social_account_id.strip(), account_id),
     )
     conn.commit()
     conn.close()
+
+
+def set_ig_account_replies(account_id: int, greeting: str, fallback: str, price_unknown: str = "", fallback_ru: str = ""):
+    conn = get_conn()
+    conn.execute(
+        "UPDATE ig_accounts SET greeting_reply=?, fallback_reply=?, price_unknown_reply=?, fallback_reply_ru=? WHERE id=?",
+        (greeting, fallback, price_unknown, fallback_ru, account_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+# Uzbek kirill alifbosida YO'Q, faqat ruscha so'zlarda uchraydigan harf —
+# shuning uchun uning borligi o'zi kuchli signal. Qolganlari — lotin/kirill
+# ikkalasida ham uchraydigan, sof ruscha, o'zbekcha bilan tasodifan mos
+# kelmaydigan so'zlar (_norm orqali ikkalasi ham bir xil lotin shaklga keladi).
+_RUSSIAN_MARKERS = {
+    "zdravstvuyte", "zdrastvuyte", "privet", "skolko", "pozhaluysta",
+    "spasibo", "mozhno", "kogda", "vrach", "zapis", "zapisatsya",
+    "rabotaete", "nuzhno", "stoit", "tsena", "kakoy", "kakaya", "kakie",
+    "chto", "pochemu", "gde", "vy", "vas", "vam", "menya", "ochen",
+}
+
+
+def is_probably_russian(text: str) -> bool:
+    """Mijoz xabari ruscha bo'lishi mumkinmi — qotib qolgan (fallback) javob
+    matnini TO'G'RI tilda yuborish uchun ishlatiladi (aks holda ruscha
+    yozgan mijozga o'zbekcha qotib qolgan matn ketib, real xatoga olib
+    kelgan edi)."""
+    if "ы" in text.lower():
+        return True
+    return bool(_words(text) & _RUSSIAN_MARKERS)
 
 
 def set_kb_extra_md(account_id: int, text: str):
@@ -849,6 +1283,174 @@ def set_whatsapp_credentials(account_id: int, phone_number_id: str, access_token
     )
     conn.commit()
     conn.close()
+
+
+def set_account_hidden_from_operators(account_id: int, hidden: bool):
+    conn = get_conn()
+    conn.execute("UPDATE ig_accounts SET hidden_from_operators=? WHERE id=?", (1 if hidden else 0, account_id))
+    conn.commit()
+    conn.close()
+
+
+def set_account_llm_key(account_id: int, llm_api_key: str):
+    conn = get_conn()
+    conn.execute("UPDATE ig_accounts SET llm_api_key=? WHERE id=?", (llm_api_key.strip() or None, account_id))
+    conn.commit()
+    conn.close()
+
+
+def set_account_llm_model(account_id: int, llm_model: str):
+    conn = get_conn()
+    conn.execute("UPDATE ig_accounts SET llm_model=? WHERE id=?", (llm_model.strip() or None, account_id))
+    conn.commit()
+    conn.close()
+
+
+def set_account_silent_on_unknown(account_id: int, silent: bool):
+    conn = get_conn()
+    conn.execute("UPDATE ig_accounts SET silent_on_unknown=? WHERE id=?", (1 if silent else 0, account_id))
+    conn.commit()
+    conn.close()
+
+
+def set_account_llm_chain(account_id: int, chain: list):
+    """To'liq provider zanjiri. `chain` — [{"base_url","api_key","model"}, ...]
+    ro'yxati, birinchi ishlamasa ikkinchisi, u ishlamasa uchinchisi sinaladi."""
+    conn = get_conn()
+    conn.execute(
+        "UPDATE ig_accounts SET llm_chain=? WHERE id=?",
+        (json.dumps(chain, ensure_ascii=False) if chain else None, account_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def set_account_intake_flows(account_id: int, flows: list):
+    """Akkauntga xos ko'p bosqichli oqim(lar). `flows` —
+    [{"trigger": [...], "steps": [...]}, ...] ro'yxati."""
+    conn = get_conn()
+    conn.execute(
+        "UPDATE ig_accounts SET intake_flows=? WHERE id=?",
+        (json.dumps(flows, ensure_ascii=False) if flows else None, account_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def set_account_llm_provider(account_id: int, base_url: str, fallback_model: str = ""):
+    """Akkauntning LLM provideri manzili va zahira modeli."""
+    conn = get_conn()
+    conn.execute(
+        "UPDATE ig_accounts SET llm_base_url=?, llm_fallback_model=? WHERE id=?",
+        (base_url.strip(), fallback_model.strip(), account_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def set_account_use_selector_engine(account_id: int, enabled: bool):
+    conn = get_conn()
+    conn.execute(
+        "UPDATE ig_accounts SET use_selector_engine=? WHERE id=?",
+        (1 if enabled else 0, account_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def grant_account_to_user(user_id: int, ig_account_id: int):
+    conn = get_conn()
+    conn.execute(
+        "INSERT OR IGNORE INTO user_ig_accounts (user_id, ig_account_id) VALUES (?, ?)",
+        (user_id, ig_account_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def revoke_account_from_user(user_id: int, ig_account_id: int):
+    conn = get_conn()
+    conn.execute(
+        "DELETE FROM user_ig_accounts WHERE user_id=? AND ig_account_id=?", (user_id, ig_account_id)
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_allowed_account_ids(user_id: int):
+    """None — cheklov yo'q (odatdagi, yashirin bo'lmagan barcha akkauntlarni
+    ko'radi). Bo'sh bo'lmagan to'plam qaytsa — FAQAT shu akkauntlarni ko'radi,
+    boshqa hech narsani (yashirin bo'lmaganlarini ham)."""
+    conn = get_conn()
+    rows = conn.execute("SELECT ig_account_id FROM user_ig_accounts WHERE user_id=?", (user_id,)).fetchall()
+    conn.close()
+    if not rows:
+        return None
+    return {r["ig_account_id"] for r in rows}
+
+
+def get_user_account_id(user_id: int) -> int | None:
+    """Foydalanuvchi mahkamlangan YAGONA akkaunt (ko'p mijozli rejim).
+
+    None qaytsa — foydalanuvchi hech qaysi akkauntga mahkamlanmagan, ya'ni
+    platforma admini: barcha akkauntlarni ko'radi. Mijoz tarafidagi har bir
+    foydalanuvchi (owner ham, operator ham) ANIQ bitta akkauntga
+    mahkamlanadi — shu bog'lama ajratishning yagona manbai."""
+    allowed = get_allowed_account_ids(user_id)
+    if not allowed:
+        return None
+    return min(allowed)
+
+
+def bind_user_to_account(user_id: int, ig_account_id: int):
+    """Foydalanuvchini bitta akkauntga mahkamlaydi (avvalgilari o'chiriladi)."""
+    conn = get_conn()
+    conn.execute("DELETE FROM user_ig_accounts WHERE user_id=?", (user_id,))
+    conn.execute(
+        "INSERT INTO user_ig_accounts (user_id, ig_account_id) VALUES (?, ?)",
+        (user_id, ig_account_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def list_users_for_account(ig_account_id: int):
+    """FAQAT shu akkauntga mahkamlangan foydalanuvchilar."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT u.id, u.username, u.role, u.created_at FROM users u "
+        "JOIN user_ig_accounts ua ON ua.user_id = u.id "
+        "WHERE ua.ig_account_id = ? ORDER BY u.id",
+        (ig_account_id,),
+    ).fetchall()
+    conn.close()
+    return rows
+
+
+def accessible_ig_accounts(user_id: int, role: str):
+    """Foydalanuvchi ko'rishi mumkin bo'lgan IG akkauntlar ro'yxati.
+
+    MUHIM: "hidden_from_operators" bilan belgilangan akkaunt ADMINDAN ham
+    yashiriladi — faqat user_ig_accounts orqali ANIQ ruxsat berilgan
+    foydalanuvchi (masalan shu akkauntning egasi) ko'radi. Bunday akkauntni
+    boshqarish (bilim bazasi, AI javoblari) uchun admin panel orqali emas,
+    to'g'ridan-to'g'ri server orqali ishlash kerak bo'ladi — bu ataylab
+    shunday, chunki maqsad shu akkauntni HAMMA (admin ham) ko'rmasligi."""
+    rows = list_ig_accounts()
+    allowed = get_allowed_account_ids(user_id)
+    if allowed is not None:
+        # Ruxsat ro'yxati bor — FAQAT shu akkauntlarni ko'radi, boshqa
+        # hech narsani (hatto yashirin bo'lmaganlarini ham).
+        return [r for r in rows if r["id"] in allowed]
+    return [r for r in rows if not r["hidden_from_operators"]]
+
+
+def can_access_ig_account(user_id: int, role: str, ig_account_id: int) -> bool:
+    allowed = get_allowed_account_ids(user_id)
+    if allowed is not None:
+        return ig_account_id in allowed
+    acc = get_ig_account(ig_account_id)
+    return bool(acc) and not acc["hidden_from_operators"]
 
 
 def upsert_ig_account(label: str, ig_business_id: str, access_token: str) -> int:
@@ -1565,6 +2167,34 @@ def message_exists(raw_id: str) -> bool:
     row = conn.execute("SELECT 1 FROM messages WHERE raw_id=? LIMIT 1", (raw_id,)).fetchone()
     conn.close()
     return row is not None
+
+
+def recent_own_message_matches(conversation_id: int, text: str, seconds: int = 30) -> bool:
+    """Shu suhbatda, OXIRGI `seconds` soniya ichida, biz o'zimiz (AI yoki
+    operator) AYNAN shu matnni yuborganmizmi?
+
+    MUHIM: Instagram'ning sinxron yuborish javobidagi xabar ID'si
+    ("new_ig_dm_itd:...") va keyinroq webhook orqali kelgan "echo"
+    hodisasining ID'si ("ig_item:...") BUTUNLAY BOSHQA formatda — bir xil
+    xabar uchun ikki xil ID tizimi (real production'da kuzatilgan, raw_id
+    solishtirish orqali hech qachon mos kelmaydi). Shuning uchun dublikatni
+    ID emas, matn+vaqt bo'yicha aniqlaymiz: agar biz aynan shu matnni
+    yaqinda yuborgan bo'lsak, bu "echo" o'sha xabarning o'zi — operator
+    Instagram ilovasidan boshqa narsa yozmagan."""
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT sent_at FROM messages WHERE conversation_id=? AND sender_type='operator' AND text=? "
+        "ORDER BY id DESC LIMIT 1",
+        (conversation_id, text),
+    ).fetchone()
+    conn.close()
+    if not row:
+        return False
+    try:
+        sent_at = datetime.strptime(row["sent_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except (ValueError, TypeError):
+        return False
+    return (datetime.now(timezone.utc) - sent_at).total_seconds() <= seconds
 
 
 def list_messages(conversation_id: int):

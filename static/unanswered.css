@@ -1,0 +1,94 @@
+/* Javobsiz savollar sahifasi — mavjud design tokenlardan foydalanadi (style.css). */
+
+.unanswered-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 14px;
+}
+.unanswered-toolbar .chk {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.unanswered-empty {
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  padding: 28px;
+  text-align: center;
+  color: var(--ink-muted);
+  font-size: 0.92rem;
+}
+
+.unanswered-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.unanswered-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  box-shadow: var(--shadow);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.unanswered-card.resolved {
+  border-left-color: var(--good);
+  opacity: 0.68;
+}
+
+.unanswered-card-main { flex: 1; min-width: 0; }
+
+.unanswered-text {
+  font-size: 0.96rem;
+  color: var(--ink);
+  line-height: 1.45;
+}
+
+.unanswered-meta {
+  margin-top: 6px;
+  font-size: 0.78rem;
+  color: var(--ink-faint);
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.unanswered-meta .count-badge {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-weight: 600;
+}
+.unanswered-card.resolved .unanswered-meta .count-badge {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.unanswered-card-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.unanswered-resolve-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink-muted);
+  border-radius: var(--radius-sm);
+  padding: 6px 12px;
+  font-size: 0.82rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.unanswered-resolve-btn:hover { border-color: var(--accent); color: var(--accent); }
+.unanswered-card.resolved .unanswered-resolve-btn { color: var(--good); border-color: var(--good); }

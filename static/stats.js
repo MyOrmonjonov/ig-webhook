@@ -28,6 +28,12 @@ async function loadAccounts() {
     const sel = document.getElementById("accountSelect");
     sel.innerHTML = `<option value="">Barcha akkauntlar</option>` +
       allAccounts.map((a) => `<option value="${a.id}">${a.label}</option>`).join("");
+    // Bitta akkauntli mijozga tanlash elementi ko'rsatilmaydi.
+    if (allAccounts.length <= 1) {
+      const sw = sel.closest(".account-switch");
+      if (sw) sw.style.display = "none";
+    }
+
     if (accountFilter && allAccounts.some((a) => String(a.id) === accountFilter)) {
       sel.value = accountFilter;
     }
