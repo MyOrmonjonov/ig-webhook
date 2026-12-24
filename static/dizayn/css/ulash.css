@@ -66,16 +66,21 @@ tr.top{animation:chaq 1.6s}
    element kesilib turadi va hech qanday belgi yo'q. Endi ingichka chiziq
    ko'rinadi va o'ng chekkada so'nish bor, demak davomi borligi bilinadi. */
 .kanal, .postlar{
-  scrollbar-width: thin;
-  scrollbar-color: var(--chiz) transparent;
+  /* DIQQAT: bu yerda scrollbar-width ISHLATILMAYDI. Chrome'da u berilsa,
+     quyidagi ::-webkit-scrollbar qoidalari butunlay e'tiborsiz qoldiriladi va
+     "thin" o'rniga ustma-ust (overlay) chiziq chiqadi — u surilmaguncha
+     ko'rinmaydi, ya'ni belgi bo'lib xizmat qilmaydi. */
   scroll-behavior: smooth;
   /* O'ng chetda so'nish — davomi borligining belgisi. */
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 46px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 46px), transparent);
 }
-.kanal::-webkit-scrollbar, .postlar::-webkit-scrollbar{ height: 6px; }
+.kanal::-webkit-scrollbar, .postlar::-webkit-scrollbar{ height: 8px; }
+.kanal::-webkit-scrollbar-track, .postlar::-webkit-scrollbar-track{
+  background: var(--zona); border-radius: 4px; margin: 0 18px;
+}
 .kanal::-webkit-scrollbar-thumb, .postlar::-webkit-scrollbar-thumb{
-  background: var(--chiz); border-radius: 3px;
+  background: var(--matn3); border-radius: 4px;
 }
 .kanal::-webkit-scrollbar-thumb:hover, .postlar::-webkit-scrollbar-thumb:hover{
   background: var(--matn3);

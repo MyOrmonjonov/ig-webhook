@@ -52,6 +52,15 @@ GRAPH_URL = "https://graph.facebook.com/v21.0"
 
 app = Flask(__name__)
 app.secret_key = os.environ["SECRET_KEY"]
+
+# Statik fayllar: brauzer ularni serverdan so'ramasdan saqlab qo'ymasin.
+# Flask standart holda 4 soatlik max-age beradi — panel faylini yangilaganda
+# foydalanuvchi eskisini ko'rib turardi va "o'zgarish yo'q" deb o'ylardi.
+# 0 qo'yilganda Flask ETag/Last-Modified bilan shartli so'rov yuboradi:
+# fayl o'zgarmagan bo'lsa 304 qaytadi (trafik deyarli nol), o'zgargan bo'lsa
+# yangisi darhol keladi. Dizayn modullari bir-birini nisbiy yo'l bilan
+# chaqirgani uchun ularga ?v= qo'yib bo'lmaydi — yagona ishonchli yo'l shu.
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 db.init_db()
 
 # Statik fayllarga (CSS/JS) qo'shiladigan versiya belgisi — har bir
