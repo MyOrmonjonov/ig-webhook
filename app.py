@@ -95,6 +95,17 @@ def can_manage_account_settings(account_id) -> bool:
     return allowed is not None and int(account_id) in allowed
 
 
+def can_manage_account(view=None):
+    """Akkauntni BOSHQARA oladigan foydalanuvchi: platforma admini yoki
+    mijozning o'z admini (owner).
+
+    MUHIM: "akkauntga mahkamlangan" degani "egasi" degani EMAS — bu sxemada
+    oddiy operator ham user_ig_accounts orqali akkauntga mahkamlanadi.
+    Ilgari shu ikkisi aralashtirilgan edi va bog'langan har qanday operator
+    bilim bazasi, AI sozlamalari va statistikani ko'rib qolardi."""
+    return session.get("role") in ("admin", "owner")
+
+
 def is_platform_admin() -> bool:
     """Platforma egasi — hech qaysi akkauntga mahkamlanmagan admin.
 
@@ -195,7 +206,7 @@ def dizayn_menyusi():
     bor = [b for m, b in DIZAYN_BOLIMLARI.items() if m in manzillar]
     if session.get("role") == "admin":
         return {"dizayn_bolimlar": " ".join(bor)}
-    if db.get_allowed_account_ids(session.get("user_id")) is not None:
+    if can_manage_account():
         return {"dizayn_bolimlar": " ".join(b for b in bor if b not in DIZAYN_FAQAT_ADMIN)}
     return {"dizayn_bolimlar": "inbox"}
 
@@ -1395,7 +1406,10 @@ def api_sync():
 @app.get("/")
 @login_required
 def index():
-    is_account_owner = db.get_allowed_account_ids(session.get("user_id")) is not None
+    # Eski dizayn menyusi ham shu bayroqqa qaraydi — u ham rol asosida
+    # bo'lishi kerak, aks holda oddiy operator yon menyuda bilim bazasini
+    # ko'rib, bosganda Inbox'ga qaytarilgan bo'lardi.
+    is_account_owner = can_manage_account()
     return render_template(
         "index.html", role=session.get("role"), username=session.get("username"), is_account_owner=is_account_owner
     )
@@ -1877,12 +1891,12 @@ def users_page():
 @app.get("/kb")
 @login_required
 def kb_page():
-    is_account_owner = db.get_allowed_account_ids(session.get("user_id")) is not None
-    if session.get("role") != "admin" and not is_account_owner:
-        # Hech qaysi akkauntga mahkamlanmagan oddiy operator bu sahifalarga
-        # kirmaydi. Ilgari bu yerda @admin_required turardi; akkaunt egasini
-        # kiritish uchun u olib tashlangan edi va eshik hammaga ochilib qolgan
-        # edi (tests/test_dizayn.py shuni ushladi).
+    is_account_owner = can_manage_account()
+    if not is_account_owner:
+        # Oddiy operator bu sahifalarga kirmaydi. Ilgari bu yerda
+        # @admin_required turardi; akkaunt egasini kiritish uchun u olib
+        # tashlangan va eshik hammaga ochilib qolgan edi
+        # (tests/test_dizayn.py shuni ushladi).
         return redirect(url_for("index"))
     return render_template(
         "kb.html", role=session.get("role"), username=session.get("username"), is_account_owner=is_account_owner
@@ -1892,12 +1906,12 @@ def kb_page():
 @app.get("/ai")
 @login_required
 def ai_page():
-    is_account_owner = db.get_allowed_account_ids(session.get("user_id")) is not None
-    if session.get("role") != "admin" and not is_account_owner:
-        # Hech qaysi akkauntga mahkamlanmagan oddiy operator bu sahifalarga
-        # kirmaydi. Ilgari bu yerda @admin_required turardi; akkaunt egasini
-        # kiritish uchun u olib tashlangan edi va eshik hammaga ochilib qolgan
-        # edi (tests/test_dizayn.py shuni ushladi).
+    is_account_owner = can_manage_account()
+    if not is_account_owner:
+        # Oddiy operator bu sahifalarga kirmaydi. Ilgari bu yerda
+        # @admin_required turardi; akkaunt egasini kiritish uchun u olib
+        # tashlangan va eshik hammaga ochilib qolgan edi
+        # (tests/test_dizayn.py shuni ushladi).
         return redirect(url_for("index"))
     return render_template(
         "ai.html", role=session.get("role"), username=session.get("username"), is_account_owner=is_account_owner
@@ -1907,12 +1921,12 @@ def ai_page():
 @app.get("/unanswered")
 @login_required
 def unanswered_page():
-    is_account_owner = db.get_allowed_account_ids(session.get("user_id")) is not None
-    if session.get("role") != "admin" and not is_account_owner:
-        # Hech qaysi akkauntga mahkamlanmagan oddiy operator bu sahifalarga
-        # kirmaydi. Ilgari bu yerda @admin_required turardi; akkaunt egasini
-        # kiritish uchun u olib tashlangan edi va eshik hammaga ochilib qolgan
-        # edi (tests/test_dizayn.py shuni ushladi).
+    is_account_owner = can_manage_account()
+    if not is_account_owner:
+        # Oddiy operator bu sahifalarga kirmaydi. Ilgari bu yerda
+        # @admin_required turardi; akkaunt egasini kiritish uchun u olib
+        # tashlangan va eshik hammaga ochilib qolgan edi
+        # (tests/test_dizayn.py shuni ushladi).
         return redirect(url_for("index"))
     return render_template(
         "unanswered.html", role=session.get("role"), username=session.get("username"), is_account_owner=is_account_owner
@@ -1922,12 +1936,12 @@ def unanswered_page():
 @app.get("/reviews")
 @login_required
 def reviews_page():
-    is_account_owner = db.get_allowed_account_ids(session.get("user_id")) is not None
-    if session.get("role") != "admin" and not is_account_owner:
-        # Hech qaysi akkauntga mahkamlanmagan oddiy operator bu sahifalarga
-        # kirmaydi. Ilgari bu yerda @admin_required turardi; akkaunt egasini
-        # kiritish uchun u olib tashlangan edi va eshik hammaga ochilib qolgan
-        # edi (tests/test_dizayn.py shuni ushladi).
+    is_account_owner = can_manage_account()
+    if not is_account_owner:
+        # Oddiy operator bu sahifalarga kirmaydi. Ilgari bu yerda
+        # @admin_required turardi; akkaunt egasini kiritish uchun u olib
+        # tashlangan va eshik hammaga ochilib qolgan edi
+        # (tests/test_dizayn.py shuni ushladi).
         return redirect(url_for("index"))
     return render_template(
         "reviews.html", role=session.get("role"), username=session.get("username"), is_account_owner=is_account_owner
