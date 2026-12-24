@@ -48,7 +48,7 @@ export function javobsiz(P) {
     async yubor(f) {
       const id = f.dataset.jz; if (!id) return; const s = top(id), a = akk(), d = Object.fromEntries(new FormData(f)), t = $('.tug.kob', f); t.disabled = true;
       try {
-        await yoz('/settings/kb-facts', { label: s.sample_text.slice(0, 80), keywords: '',  // bo'sh: fakt modelga boradi, savolni ma'no bo'yicha bog'laydi answer: d.answer.trim(), account: a }); await hal(id); bazaOl(a, true).catch(() => { });
+        await yoz('/settings/kb-facts', { label: s.sample_text.slice(0, 80), keywords: '', answer: d.answer.trim(), account: a }); await hal(id); bazaOl(a, true).catch(() => { });
         $('.tok', f.parentNode).dataset.h = 'javob'; S.och = null; xabar('Bazaga qoʻshildi, endi AI oʻzi javob beradi'); setTimeout(() => yangila().catch(() => { }), 720);
       } catch (x) { t.disabled = false; xabar('Saqlanmadi. ' + x.message, 'xato'); }
     }
