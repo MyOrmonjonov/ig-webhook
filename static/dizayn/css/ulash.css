@@ -39,6 +39,7 @@ dialog p{color:var(--matn2)}dialog p.xato-q{color:var(--marjon-t)}
 .yoz-u:empty{display:none}.yoz .ogoh{flex-wrap:nowrap;margin:0;padding:11px 15px;font-size:15px;line-height:1.4}
 .yoz textarea:disabled{opacity:.55}.yoz .tug{flex:none}
 .tug:disabled{cursor:default}.tug.sokin:disabled{opacity:.6}.tug.sokin:disabled:hover{background:var(--karta);border-color:var(--chiz)}
+.x .organdi{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:2px 10px;font-size:14px;color:var(--firuza-t)}.x .organdi .saq{padding:4px 0}
 
 /* jadvallar */
 td small{display:block;margin-top:3px;color:var(--matn2);font-size:14.5px;line-height:1.4}td .kal,.fakt .kal{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
@@ -57,9 +58,11 @@ tr.top{animation:chaq 1.6s}
 .kpi.ikki{grid-template-columns:repeat(4,1fr);margin:34px 0 0}.kpi.ikki div:first-child b{font-size:30px;line-height:1.1}.kpi.ikki div:first-child b.uzun{font-size:24px;line-height:1.35}
 #norozi{scroll-margin-top:0}
 
+/* sharhlar: bahodagi vergulning dumi yulduzga tegib turardi */
+.bah .raqam{padding-bottom:9px}
+
 /* faqat oʻqish uchun surgich */
 input[type=range]:disabled{opacity:.55;cursor:default}
-.x .organdi{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:2px 10px;font-size:14px;color:var(--firuza-t)}.x .organdi .saq{padding:4px 0}
 
 @media(max-width:1120px){.kpi.ikki{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi.ikki div:first-child{grid-column:auto;border-bottom:0}.kpi.ikki div:nth-child(even){padding-left:20px;border-left:1px solid var(--chiz)}.kpi.ikki div:nth-child(odd){padding-left:0;border-left:0}.kpi.ikki div:nth-child(n+3){border-top:1px solid var(--chiz)}}
 @media(max-width:880px){.yon nav{grid-template-columns:repeat(var(--n,5),minmax(0,1fr))}.tuy{min-height:64px}}
