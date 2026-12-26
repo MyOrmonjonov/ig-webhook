@@ -191,7 +191,7 @@ if os.environ.get("DIZAYN", "yangi").strip().lower() != "eski":
 
 # Panel menyusi: sahifa manzili -> dizayndagi bo'lim nomi.
 DIZAYN_BOLIMLARI = {
-    "/": "inbox", "/kb": "bilim", "/ai": "ai", "/unanswered": "javobsiz",
+    "/": "inbox", "/leads": "lidlar", "/kb": "bilim", "/ai": "ai", "/unanswered": "javobsiz",
     "/reviews": "sharhlar", "/users": "operatorlar", "/stats": "statistika",
 }
 
@@ -217,7 +217,10 @@ def dizayn_menyusi():
         return {"dizayn_bolimlar": " ".join(bor)}
     if can_manage_account():
         return {"dizayn_bolimlar": " ".join(b for b in bor if b not in DIZAYN_FAQAT_ADMIN)}
-    return {"dizayn_bolimlar": "inbox"}
+    # Oddiy operator: Inbox, Lidlar va Javobsiz savollar. Uchalasi ham mijoz
+    # bilan ishlashning o'zi (qo'ng'iroq qilish, izoh yozish, javob topish) —
+    # sozlamalar emas. Bilim bazasi/AI/statistika unga baribir yopiq.
+    return {"dizayn_bolimlar": " ".join(b for b in bor if b in ("inbox", "lidlar", "javobsiz"))}
 
 
 @app.post("/settings/kb-test")
@@ -247,7 +250,8 @@ def api_kb_test():
 
     # Mijoz bir xabarda bir nechta xizmat nomini aytishi mumkin — try_ai_auto_reply()
     # dagidek HAMMASI haqida javob beriladi, faqat birinchisi emas.
-    service_matches = db.match_kb_services_all(text, account["id"])
+    service_matches = (db.match_kb_services_all(text, account["id"])
+                       if narx_kalit_qatlami_ishlaydimi(account) else [])
     if service_matches:
         lines = []
         for sm in service_matches:
@@ -266,7 +270,8 @@ def api_kb_test():
     doctor = db.match_kb_doctor(text, account["id"])
     if doctor:
         return natija(f"{doctor['full_name']} — ish vaqti: {doctor['schedule']}.", f"Shifokorlar: {doctor['full_name']}")
-    fact = db.match_kb_fact(text, account["id"])
+    fact = (db.match_kb_fact(text, account["id"])
+            if fakt_kalit_qatlami_ishlaydimi(account, text) else None)
     if fact:
         return natija(fact["answer"], f"Faktlar: {fact['label']}")
 
@@ -444,6 +449,12 @@ def store_incoming(channel: str, customer_ig_id: str, text: str, raw_id: str | N
     conversation_id = conversation["id"] if conversation else db.create_conversation(channel, customer_ig_id, account["id"], post_ref)
     message_id = db.add_message(conversation_id, "customer", text, raw_id)
     ensure_customer_cached(customer_ig_id, account["access_token"])
+    # LID: mijoz telefon raqamini qoldirsa, paneldagi "Lidlar" bo'limiga
+    # tushadi. Ilgari bunday mijoz Inbox'dagi o'nlab suhbat orasida ko'milib
+    # ketardi va hech kim unga qo'ng'iroq qilmasdi — ya'ni AI raqamni so'rab
+    # olardi-yu, tayyor mijoz yo'qolardi. ensure_customer_cached'dan KEYIN
+    # chaqiriladi: ism topilmasa, Instagram profilidagi nom ishlatiladi.
+    db.capture_lead_from_message(account["id"], conversation_id, customer_ig_id, text)
     log.info("[IN] %s | %s | conv=%s | %s: %s", account["label"], channel, conversation_id, customer_ig_id, text)
     threading.Thread(target=try_ai_auto_reply, args=(conversation_id, text, message_id), daemon=True).start()
     # Shikoyat tahlili ALOHIDA oqimda — javob berish bilan bog'liq emas, sekin
@@ -835,6 +846,61 @@ DEFAULT_PRICE_UNKNOWN_REPLY = (
     "Ha, bizda {xizmat} mavjud. Aniq narxni bilish uchun call-markazimizga murojaat qiling."
 )
 
+
+def narx_kalit_qatlami_ishlaydimi(account) -> bool:
+    """Narx savollariga XIZMAT NOMI bo'yicha javob beradigan determinstik
+    qatlam shu akkauntda ishlasinmi.
+
+    Model rejimida (use_selector_engine=0) ishlamaydi. Sabab: bu qatlam mijoz
+    nimani so'raganini O'QIMAYDI — u faqat xizmat nomiga tushgan so'zlarni
+    sanaydi, shuning uchun bir xabarda bir nechta a'zo so'ralsa hammasini
+    topa olmaydi va JAMINI umuman hisoblamaydi. Ikkita real xato:
+      "bosh va bel qismi MRT narxi qancha" -> 3 harfli "bel" moslashtirishda
+        e'tiborga olinmaydi (eng kam 4 harf), mijozning "qismi" so'zi esa
+        "Radiolog konsultatsiyasi - 1 ta tana qismi" nomiga tushib ketadi;
+      "yurak MSKT va ko'krak qafasi MRT birga qancha" -> faqat bittasi.
+    Model esa butun narx jadvalini ko'radi: bir nechta a'zoni birga hisoblaydi
+    va jadvalda yo'q xizmatni (masalan alohida "yurak MSKT") o'zidan to'qimaydi.
+    """
+    return bool(account["use_selector_engine"])
+
+
+# Mijoz narx so'raganini bildiruvchi izlar. Imlo xatolari ATAYIN kiritilgan —
+# Instagram kommentida "qnacha", "necpul", "kancha" deb yoziladi. Matn
+# db._norm() orqali o'tadi, shuning uchun kirillcha ("канча", "нарх",
+# "сколько") o'z-o'zidan qamrab olinadi.
+NARX_IZLARI = ("narx", "narh", "qanch", "qnach", "kanch", "qanca", "kanca",
+               "nechpul", "necpul", "nechapul", "skolko", "stoit", "price")
+# Qisqa va boshqa so'z ichiga tushib ketishi mumkin bo'lganlari BUTUN SO'Z
+# sifatida tekshiriladi: "pul" izi bo'lsa, "pulmonolog" ham narx savoli bo'lib
+# qolardi.
+NARX_SOZLARI = {"pul", "puli", "pulini", "pulga", "nech", "necha", "nechi",
+                "som", "sum", "sumga", "somga"}
+
+
+def narx_soralganmi(text: str) -> bool:
+    """Xabarda narx so'rovi bormi."""
+    norm = db._norm(text)
+    if any(iz in norm for iz in NARX_IZLARI):
+        return True
+    return bool(NARX_SOZLARI & {w.strip(".,!?\"()") for w in norm.split()})
+
+
+def fakt_kalit_qatlami_ishlaydimi(account, text: str) -> bool:
+    """Faktlarni kalit so'z bo'yicha ushlash qatlami shu XABAR uchun ishlasinmi.
+
+    Tibbiy faktlar atayin kalit so'zda qoldirilgan — shifokorning o'z javobi
+    mijozga aynan, so'zma-so'z ketishi uchun. Lekin mijoz bir xabarda HAM
+    tibbiy savol, HAM narx so'rasa ("yuragimni MSKT va ko'krak qafasi MRT
+    birga qancha"), bu qatlam faqat tibbiy izohni qaytarib, narx qismini
+    butunlay tashlab ketadi — real sinovda aynan shunday bo'ldi.
+    Shuning uchun model rejimida narx ham so'ralgan xabar modelga o'tadi: u
+    ham faktni, ham narx jadvalini ko'radi va ikkala qismga javob yozadi.
+    """
+    if narx_kalit_qatlami_ishlaydimi(account):
+        return True
+    return not narx_soralganmi(text)
+
 # Bilim bazasidan javob yozishda AI'ga beriladigan ko'rsatma. Mijozga ketadigan
 # matn shu yerda yoziladi, shuning uchun qoidalar qat'iy va qisqa.
 #
@@ -865,6 +931,29 @@ QAT'IY QOIDALAR:
     narxini darhol ayt va "alohida sohalar arzonroq" deb bir jumlada eslatib
     qo'y. Sabab: Instagram kommentida aniqlashtirish so'ralsa, mijozlarning
     ko'pi qaytib javob yozmaydi — suhbat boshlanmay tugaydi.
+4c. Mijoz BIR XABARDA bir nechta a'zo/xizmat haqida so'rasa ("bosh va bel qismi
+    MRT narxi qancha", "yuragimni MSKT va ko'krak qafasi MRT birga qancha"),
+    savolni oxirigacha o'qib, HAR BIRIGA javob ber — faqat bittasini aytib
+    qolma. Har birining narxini alohida yoz, keyin oxirida JAMINI qo'shib ko'rsat
+    (masalan "Jami: 1 023 000 so'm"). Jamini chegirmasiz asosiy narxlardan
+    hisobla va "birga olsangiz chegirma bo'yicha Telegramdan aniqlashtiring" deb
+    qo'sh. Agar so'ralgan a'zolardan BIRI jadvalda bo'lmasa (masalan alohida
+    "yurak MSKT" degan qator yo'q) — uni o'zingdan to'qima: borini narxi bilan
+    ayt, yo'g'ini esa "buni Telegram orqali aniqlashtiramiz" deb bir jumlada
+    aytib o't, jamini esa faqat narxi ma'lum bo'lganlardan chiqar.
+    Agar so'ralgan a'zo bo'yicha bilim bazasida tibbiy izoh bo'lsa (masalan
+    yurakni MRT yaxshi ko'rmasligi), uni ham ayt — narxni aytib, izohni
+    tashlab ketma.
+4d. Mijoz xizmat nomini AYNAN jadvaldagidek aytmasligi odatiy hol: "MRT" bilan
+    "MSKT" ni almashtirib yuborishi, a'zoni taxminan aytishi mumkin (masalan
+    "ko'krak qafasi MRT" deydi, jadvalda esa "MSKT ko'krak qafasi" turadi;
+    "bel" deydi, jadvalda "bel-dumg'aza umurtqalari"). Bunday holatda jadvaldan
+    eng mos keladigan qatorni top va narxini JADVALDAGI to'liq nomi bilan ayt
+    ("MSKT ko'krak qafasi — 481 000 so'm"), kerak bo'lsa farqni bir jumlada
+    tushuntir. Nomi harfma-harf mos kelmagani uchun operatorga QOLDIRMA.
+    Faqat jadvalda umuman o'xshashi yo'q bo'lsagina narx aytmay Telegramga
+    yo'naltir — lekin o'shanda ham xabardagi BOSHQA, narxi ma'lum bo'lgan
+    xizmatlarni baribir narxi bilan ayt.
 5. Markdown belgilaridan foydalanma (** yoki # yo'q) — Instagram ularni matn sifatida ko'rsatadi.
 5b. Narxni jadvaldan ko'chirganingda, narx yonidagi belgilarni (masalan bayroq
     emojilari 🇰🇷🇩🇪🇨🇭) ham AYNAN saqlab qol — ularni o'zingdan olib tashlama
@@ -924,7 +1013,9 @@ def build_kb_reply(account, customer_text: str, history: list | None = None) -> 
     shuning uchun HECH QANDAY javob (hatto fallback ham) yuborilmasligi kerak —
     chaqiruvchi tomon buni reaksiya-xabar kabi jim o'tkazib yuborishi kerak.
     """
-    kb_md = db.build_kb_markdown(account["id"])
+    # Savol uzatiladi: narx jadvali katta bolsa (MedPlusdan import qilingan
+    # 2400+ xizmat), db faqat shu savolga mos xizmatlarni qoshadi.
+    kb_md = db.build_kb_markdown(account["id"], savol=customer_text)
     system = KB_REPLY_SYSTEM.format(no_price=db.NO_PRICE_MARKER, kb=kb_md)
 
     user_content = customer_text
@@ -1020,8 +1111,10 @@ def try_ai_auto_reply(conversation_id: int, customer_text: str, customer_message
         log.info("[AI-AUTO] conv=%s: kutish vaqtida suhbat yopildi, AI aralashmadi", conversation_id)
         return
 
-    fact_match = db.match_kb_fact(customer_text, account["id"])
-    service_matches = db.match_kb_services_all(customer_text, account["id"])
+    fact_match = (db.match_kb_fact(customer_text, account["id"])
+                  if fakt_kalit_qatlami_ishlaydimi(account, customer_text) else None)
+    service_matches = (db.match_kb_services_all(customer_text, account["id"])
+                       if narx_kalit_qatlami_ishlaydimi(account) else [])
     service_match = service_matches[0] if service_matches else None
     doctor_match = db.match_kb_doctor(customer_text, account["id"])
 
@@ -1583,6 +1676,7 @@ def api_stats():
         "reply_split": db.get_reply_source_split(account_id, AI_BOT_NAME),
         "first_responder": db.get_first_responder_split(account_id, AI_BOT_NAME),
         "complaints": db.get_complaint_stats(account_id),
+        "leads": db.get_lead_stats(account_id),
         "ai_delay_seconds": db.get_ai_delay_seconds(),
     })
 
@@ -1702,7 +1796,11 @@ def api_create_kb_fact():
     # keywords ATAYLAB majburiy emas. Bo'sh qoldirilsa, fakt kalit so'z
     # qatlamida ushlanmaydi va savol modelga boradi: model uni ma'no bo'yicha
     # bog'laydi, javob matni esa baribir shu faktdan olinadi.
-    if not can_manage_account_settings(account_id):
+    # QO'SHISH operatorga ham ochiq: u Inbox'da qo'lda javob yozganda
+    # auto_learn_fact_from_reply() allaqachon shu javobdan fakt yaratadi —
+    # ya'ni bu yangi imtiyoz emas, o'sha imkoniyatning "Javobsiz savollar"
+    # bo'limidagi ko'rinishi. TAHRIRLASH va O'CHIRISH adminda qoladi.
+    if not db.can_access_ig_account(session.get("user_id"), session.get("role"), account_id):
         return jsonify({"error": "Ruxsat yo'q"}), 403
     fact_id = db.add_kb_fact(label, keywords, answer, account_id)
     return jsonify({"id": fact_id}), 201
@@ -1948,13 +2046,12 @@ def ai_page():
 @app.get("/unanswered")
 @login_required
 def unanswered_page():
+    # Oddiy operatorga ham ochiq (foydalanuvchi aniq shunday so'radi):
+    # javobsiz savol — mijoz bilan ishlashning bir qismi, sozlama emas.
+    # Ro'yxat va "javob qo'shish" akkaunt bo'yicha cheklanadi (quyidagi
+    # API'lar can_access_ig_account orqali tekshiradi), faktni TAHRIRLASH
+    # va O'CHIRISH esa adminda qoladi.
     is_account_owner = can_manage_account()
-    if not is_account_owner:
-        # Oddiy operator bu sahifalarga kirmaydi. Ilgari bu yerda
-        # @admin_required turardi; akkaunt egasini kiritish uchun u olib
-        # tashlangan va eshik hammaga ochilib qolgan edi
-        # (tests/test_dizayn.py shuni ushladi).
-        return redirect(url_for("index"))
     return render_template(
         "unanswered.html", role=session.get("role"), username=session.get("username"), is_account_owner=is_account_owner
     )
@@ -2018,13 +2115,64 @@ def api_reply_google_review():
     return jsonify(result)
 
 
+@app.get("/leads")
+@login_required
+def leads_page():
+    """Lidlar bo'limi. Javobsiz savollardan FARQLI o'laroq oddiy operatorga
+    ham ochiq — lidni aynan u ishlaydi."""
+    return render_template(
+        "leads.html", role=session.get("role"), username=session.get("username"),
+        is_account_owner=can_manage_account(),
+    )
+
+
+@app.get("/settings/leads")
+@login_required
+def api_list_leads():
+    account_id = current_account_id()
+    if not account_id:
+        return jsonify([])
+    if not db.can_access_ig_account(session.get("user_id"), session.get("role"), account_id):
+        return jsonify({"error": "Ruxsat yo'q"}), 403
+    include_closed = request.args.get("include_closed") == "1"
+    return jsonify(db.list_leads(account_id, include_closed))
+
+
+@app.post("/settings/leads/update")
+@login_required
+def api_update_lead():
+    """Operator lidga izoh yozadi yoki holatini o'zgartiradi. Kim o'zgartirgani
+    (operator_name) HAR DOIM yoziladi — rahbar "bu lidni kim oldi" degan
+    savolga shu orqali javob oladi."""
+    body = request.get_json(force=True)
+    lead_id = body.get("id")
+    if not lead_id:
+        return jsonify({"error": "id majburiy"}), 400
+    lead = db.get_lead(int(lead_id))
+    if not lead:
+        return jsonify({"error": "Lid topilmadi"}), 404
+    if not db.can_access_ig_account(session.get("user_id"), session.get("role"), lead["ig_account_id"]):
+        return jsonify({"error": "Ruxsat yo'q"}), 403
+    status = body.get("status")
+    if status is not None and status not in db.LEAD_HOLATLARI:
+        return jsonify({"error": "Noto'g'ri holat"}), 400
+    db.update_lead(
+        int(lead_id), session.get("username") or "",
+        status=status,
+        note=(body.get("note").strip()[:2000] if body.get("note") is not None else None),
+        name=(body.get("name").strip()[:80] if body.get("name") is not None else None),
+        phone=(body.get("phone").strip()[:30] if body.get("phone") is not None else None),
+    )
+    return jsonify({"status": "saved"})
+
+
 @app.get("/settings/unanswered")
 @login_required
 def api_list_unanswered():
     account_id = current_account_id()
     if not account_id:
         return jsonify([])
-    if not can_manage_account_settings(account_id):
+    if not db.can_access_ig_account(session.get("user_id"), session.get("role"), account_id):
         return jsonify({"error": "Ruxsat yo'q"}), 403
     include_resolved = request.args.get("include_resolved") == "1"
     return jsonify(db.list_unanswered_questions(account_id, include_resolved))
@@ -2039,7 +2187,7 @@ def api_resolve_unanswered():
     resolved = bool(body.get("resolved", True))
     if not account_id or not norm_text:
         return jsonify({"error": "account va norm_text majburiy"}), 400
-    if not can_manage_account_settings(account_id):
+    if not db.can_access_ig_account(session.get("user_id"), session.get("role"), account_id):
         return jsonify({"error": "Ruxsat yo'q"}), 403
     db.set_unanswered_group_resolved(account_id, norm_text, resolved)
     return jsonify({"status": "saved"})

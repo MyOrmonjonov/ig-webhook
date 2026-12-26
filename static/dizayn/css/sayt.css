@@ -236,3 +236,23 @@ dialog{border:0;border-radius:24px;padding:28px;width:min(520px,calc(100vw - 32p
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
 .bosh,main{transition:opacity .4s}.sho .bosh,.sho main{opacity:0;pointer-events:none}.sho .q *{pointer-events:none!important}
 #parda{background:var(--fon)}
+
+/* ---- Lidlar ---- Sinflar ATAYLAB `lid-` bilan yakkalangan: avval `.bosh`,
+   `.meta`, `.amal` kabi umumiy nomlar ishlatilgan edi va `.bosh` kirish
+   sahifasining YOPISHTIRILGAN sarlavhasi uslubini (position:fixed) tortib
+   olib, lid kartasi ekran tepasiga chiqib ketdi. */
+.lid{border-bottom:1px solid var(--chiz);padding:16px 0;display:grid;gap:9px}
+.lid-bosh{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.lid h3{font-size:18px;font-weight:600;line-height:1.35;margin:0}
+.lid-meta{color:var(--matn2);font-size:15px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
+.lid-meta a{color:inherit}
+.lid-amal{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.lid-izoh{background:var(--zona);border-radius:10px;padding:10px 14px;font-size:15px;line-height:1.5}
+.lid-kim{color:var(--matn3);font-size:14px}
+.lid form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:14px 20px;margin-top:4px}
+.lid form .tugs{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px}
+.lid-suzgi{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 14px}
+@media (max-width:860px){.lid form{grid-template-columns:minmax(0,1fr)}.lid-amal{margin-left:0}}
+.lid-qator{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:4px 0 14px}
+.lid-qator .lid-suzgi{margin:0}
+.lid-qidir{flex:1 1 260px;max-width:420px;min-width:0}

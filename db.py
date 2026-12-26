@@ -173,6 +173,33 @@ CREATE TABLE IF NOT EXISTS unanswered_question_groups (
     resolved_at TEXT,
     PRIMARY KEY (ig_account_id, norm_text)
 );
+
+-- LIDLAR. Mijoz suhbat ichida telefon raqamini qoldirsa (ko'pincha AI
+-- "qabulga yozilish uchun ism-familiya va telefon raqamingizni qoldiring"
+-- deb so'ragandan keyin), shu yerga alohida yozuv bo'lib tushadi. Sabab:
+-- bunday mijoz Inbox'dagi oddiy suhbatlar orasida ko'milib ketardi va
+-- hech kim unga qo'ng'iroq qilmasdi — ya'ni tayyor mijoz yo'qolardi.
+-- Operator har lidga izoh yozadi ("qabulga yozildi", "ko'tarmadi"),
+-- rahbar esa qaysi operator qaysi lidni olganini ko'radi.
+-- Bitta suhbatga bitta lid (conversation_id UNIQUE) — mijoz raqamini
+-- ikki marta yuborsa, mavjud lid to'ldiriladi, ikkinchisi yaratilmaydi.
+CREATE TABLE IF NOT EXISTS leads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ig_account_id INTEGER NOT NULL REFERENCES ig_accounts(id),
+    conversation_id INTEGER NOT NULL UNIQUE REFERENCES conversations(id),
+    customer_ig_id TEXT NOT NULL,
+    name TEXT,
+    phone TEXT,
+    -- yangi | boglandi | yozildi | rad  (panelda shu tartibda ko'rinadi)
+    status TEXT NOT NULL DEFAULT 'yangi',
+    note TEXT,
+    -- Lidni oxirgi marta KIM qo'lga olgani (izoh yozgan yoki holatini
+    -- o'zgartirgan operator). Rahbar hisoboti aynan shu ustunga tayanadi.
+    operator_name TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_leads_account ON leads(ig_account_id, status);
 """
 
 DEFAULT_SLA_MINUTES = 15
@@ -1123,6 +1150,276 @@ def is_callback_request(text: str) -> bool:
     return has_call_word and has_request
 
 
+# --------------------------------------------------------------- lidlar
+# O'zbek mobil/shahar kodlari. Raqamli ketma-ketlik telefonmi yoki narxmi —
+# shu ro'yxat ajratadi. REGRESSIYA XAVFI: "1 450 000" (7 raqam) va
+# "120 400 000 so'm" (9 raqam!) ham raqam ketma-ketligi, lekin telefon emas.
+# 9 raqamli nomzod faqat HAQIQIY kod bilan boshlansa qabul qilinadi
+# ("120 400 000" -> "12" kodi yo'q -> rad etiladi).
+_OPERATOR_KODLARI = {
+    "20", "33", "50", "55", "61", "62", "63", "64", "65", "66", "67", "69",
+    "70", "71", "72", "73", "74", "75", "76", "77", "78", "79",
+    "88", "90", "91", "93", "94", "95", "97", "98", "99",
+}
+_PHONE_CAND_RE = re.compile(r"\+?\d[\d\s\-()]{5,20}\d")
+
+# Ism bo'la OLMAYDIGAN so'zlar: mijoz raqam bilan birga ko'pincha
+# "qo'ng'iroq qiling" yoki "telefon raqamim" deb yozadi — bu ism emas.
+_ISM_EMAS = {
+    "salom", "assalom", "assalomu", "alaykum", "aleykum", "raqam", "raqamim",
+    "telefon", "tel", "nomer", "nomerim", "qongiroq", "qiling", "qilinglar",
+    "iltimos", "menga", "manga", "mana", "mening", "narx", "narxi", "uchun",
+    "kerak", "bormi", "rahmat", "raxmat", "mumkin", "mumkinmi", "yozing",
+    "yozilish", "qabul", "shu", "bu", "men", "man", "ha", "yoq", "xa",
+}
+
+
+def extract_phone(text: str) -> str | None:
+    """Matn ichidan O'zbek telefon raqamini topadi va +998XXXXXXXXX ko'rinishiga
+    keltiradi. Topilmasa None (narx va boshqa raqamlar shu yerda chetlanadi)."""
+    for cand in _PHONE_CAND_RE.findall(text or ""):
+        digits = re.sub(r"\D", "", cand)
+        if len(digits) == 12 and digits.startswith("998") and digits[3:5] in _OPERATOR_KODLARI:
+            return "+" + digits
+        if len(digits) == 9 and digits[:2] in _OPERATOR_KODLARI:
+            return "+998" + digits
+    return None
+
+
+def extract_lead_name(text: str) -> str | None:
+    """Mijoz yozgan matndan ism-familiyani ajratadi ("Karimova Dilnoza",
+    "Durdona"). Telefon raqami olib tashlanadi, qolgani 1-4 ta sof harfli
+    so'z bo'lsa — ism deb olinadi. Fe'l/murojaat so'zlari bo'lsa — None."""
+    # XATO BO'LGAN (sinovda ushlangan): "120 400 000 so'm" dan "So'm",
+    # "2026-12-26 kuni boraman" dan "Kuni Boraman" degan "ism" chiqardi —
+    # raqamli qism olib tashlangach, qoldiq ism bo'lib ko'rinadi. Qoida:
+    # matnda raqam bor, lekin telefon YO'Q bo'lsa — bu ism emas (narx,
+    # sana, miqdor haqidagi oddiy gap).
+    if any(ch.isdigit() for ch in (text or "")) and not extract_phone(text):
+        return None
+    t = _PHONE_CAND_RE.sub(" ", text or "")
+    t = re.sub(r"[^\w\s'’`-]", " ", t, flags=re.UNICODE)
+    sozlar = [w for w in t.split() if w]
+    if not sozlar or len(sozlar) > 4:
+        return None
+    for w in sozlar:
+        if any(ch.isdigit() for ch in w) or len(w) < 3:
+            return None
+        if _norm(w) in _ISM_EMAS:
+            return None
+    return " ".join(w.strip("-'’`").capitalize() for w in sozlar)[:80]
+
+
+def _lead_fallback_name(conn, conversation_id: int, customer_ig_id: str) -> str | None:
+    """Telefon kelgan xabarda ism bo'lmaganda ishlatiladigan nom.
+
+    REGRESSIYA (tarixdagi 16 ta lidda o'lchangan): avval shu suhbatdagi
+    oxirgi 6 ta mijoz xabari titkilanardi va "ism shaklidagi" har qanday
+    so'z ism deb olinardi — natijada "Хоп", "Нега", "dish",
+    "Кунгирок Килиш Шартмас" degan "ismlar" chiqdi. Erkin yozishmadan ismni
+    taxmin qilib bo'lmaydi, shuning uchun endi FAQAT ikkita ishonchli manba:
+      1) telefon bilan BIR XABARDA yozilgan ism (chaqiruvchi tomon beradi),
+      2) Instagram profilidagi nom.
+    Uchinchi manba ANIQ SIGNALGA bog'langan: agar AI/operator shu suhbatda
+    "ism-familiyangizni qoldiring" deb SO'RAGAN bo'lsa, undan KEYIN kelgan
+    qisqa mijoz xabari ismdir ("Durdona"). So'ralmagan joyda esa hech narsa
+    taxmin qilinmaydi — aynan shu farq "Хоп"/"Нега" kabi soxta ismlarni
+    kesib tashlaydi.
+
+    Hech biri bo'lmasa — bo'sh qoldiriladi, operator panelda o'zi yozadi
+    (noto'g'ri ism yozilganidan ko'ra bo'sh turgani yaxshi)."""
+    xabarlar = conn.execute(
+        "SELECT sender_type, text FROM messages WHERE conversation_id=? ORDER BY id",
+        (conversation_id,),
+    ).fetchall()
+    soralgan = False
+    for m in xabarlar:
+        matn = m["text"] or ""
+        if m["sender_type"] != "customer":
+            # AI/operator ism so'radimi — fallback matnining o'zagi bo'yicha.
+            soralgan = "ism-familiya" in _norm(matn).replace(" ", "-") or "ism familiya" in _norm(matn)
+            continue
+        if soralgan:
+            ism = extract_lead_name(matn)
+            if ism:
+                return ism
+            soralgan = False      # javob ism emas ekan, keyingi xabarlarni taxmin qilmaymiz
+    r = conn.execute("SELECT name FROM customers WHERE ig_id=?", (customer_ig_id,)).fetchone()
+    return (r["name"] if r else None) or None
+
+
+def _account_own_phones(conn, ig_account_id: int) -> set:
+    """Klinikaning O'Z raqamlari (call-markaz, qabul). Mijoz javobga bizning
+    raqamni ko'chirib yozishi mumkin ("1831 ga qo'ng'iroq qildim") — bu lid
+    EMAS. Raqamlar bilim bazasidan va akkauntning tayyor javoblaridan
+    yig'iladi, ya'ni alohida sozlash shart emas."""
+    manbalar = []
+    acc = conn.execute(
+        "SELECT price_unknown_reply, fallback_reply, fallback_reply_ru, kb_extra_md, callback_reply "
+        "FROM ig_accounts WHERE id=?",
+        (ig_account_id,),
+    ).fetchone()
+    if acc:
+        manbalar += [x for x in tuple(acc) if isinstance(x, str)]
+    for jadval, ustun in (("kb_facts", "answer"), ("kb_services", "description")):
+        manbalar += [
+            r[0] for r in conn.execute(
+                f"SELECT {ustun} FROM {jadval} WHERE ig_account_id=?", (ig_account_id,)
+            ).fetchall() if isinstance(r[0], str)
+        ]
+    oz = set()
+    for matn in manbalar:
+        for cand in _PHONE_CAND_RE.findall(matn):
+            digits = re.sub(r"\D", "", cand)
+            if len(digits) == 12 and digits.startswith("998"):
+                oz.add("+" + digits)
+            elif len(digits) == 9:
+                oz.add("+998" + digits)
+    return oz
+
+
+def capture_lead_from_message(ig_account_id: int, conversation_id: int, customer_ig_id: str, text: str):
+    """Mijozning yangi xabarini lid nuqtai nazaridan tekshiradi.
+
+    Lid FAQAT telefon raqami topilganda ochiladi — shunchaki ism yuborilgani
+    yetarli emas (aks holda har qanday qisqa xabar lid bo'lib ketardi).
+    Lid allaqachon bo'lsa, yangi ma'lumot (ism yoki aniqroq raqam) bilan
+    to'ldiriladi, dublikat yaratilmaydi.
+
+    Qaytaradi: lid ID'si yoki None."""
+    phone = extract_phone(text)
+    conn = get_conn()
+    if phone and phone in _account_own_phones(conn, ig_account_id):
+        # Mijoz BIZNING raqamni ko'chirib yozgan — yangi lid emas.
+        phone = None
+    row = conn.execute("SELECT * FROM leads WHERE conversation_id=?", (conversation_id,)).fetchone()
+    if not row and not phone:
+        conn.close()
+        return None
+    ism = extract_lead_name(text)
+    if row:
+        yangi_tel, yangi_ism = phone or row["phone"], ism or row["name"]
+        if (yangi_tel, yangi_ism) != (row["phone"], row["name"]):
+            conn.execute(
+                "UPDATE leads SET phone=?, name=?, updated_at=? WHERE id=?",
+                (yangi_tel, yangi_ism, now_str(), row["id"]),
+            )
+            conn.commit()
+        lead_id = row["id"]
+    else:
+        if not ism:
+            ism = _lead_fallback_name(conn, conversation_id, customer_ig_id)
+        cur = conn.execute(
+            "INSERT INTO leads (ig_account_id, conversation_id, customer_ig_id, name, phone) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (ig_account_id, conversation_id, customer_ig_id, ism, phone),
+        )
+        lead_id = cur.lastrowid
+        conn.commit()
+    conn.close()
+    return lead_id
+
+
+LEAD_HOLATLARI = ("yangi", "boglandi", "yozildi", "rad")
+
+
+def list_leads(ig_account_id: int, include_closed: bool = False):
+    """Paneldagi "Lidlar" bo'limi uchun ro'yxat: yangilari birinchi."""
+    conn = get_conn()
+    rows = conn.execute(
+        """
+        SELECT l.*, c.username, c.name AS profil_ism, v.channel,
+               (SELECT MAX(sent_at) FROM messages WHERE conversation_id = l.conversation_id) AS last_message_at,
+               -- Suhbatning O'ZIGA oxirgi marta kim javob yozgan: operator ismi
+               -- yoki "AI yordamchisi". Rahbar "lidga odam javob berganmi yoki
+               -- bot" degan savolga shu ustundan javob oladi.
+               (SELECT operator_name FROM messages WHERE conversation_id = l.conversation_id
+                  AND sender_type = 'operator' ORDER BY id DESC LIMIT 1) AS javob_bergan
+        FROM leads l
+        LEFT JOIN customers c ON c.ig_id = l.customer_ig_id
+        LEFT JOIN conversations v ON v.id = l.conversation_id
+        WHERE l.ig_account_id = ?
+        ORDER BY (l.status = 'yangi') DESC, l.created_at DESC
+        """,
+        (ig_account_id,),
+    ).fetchall()
+    conn.close()
+    natija = []
+    for r in rows:
+        if not include_closed and r["status"] in ("yozildi", "rad"):
+            continue
+        natija.append({
+            "id": r["id"],
+            "conversation_id": r["conversation_id"],
+            "name": r["name"] or r["profil_ism"] or "",
+            "username": r["username"] or "",
+            "phone": r["phone"] or "",
+            "status": r["status"],
+            "note": r["note"] or "",
+            "operator_name": r["operator_name"] or "",
+            "channel": r["channel"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+            "last_message_at": r["last_message_at"],
+            "javob_bergan": r["javob_bergan"] or "",
+        })
+    return natija
+
+
+def get_lead_stats(ig_account_id: int | None = None):
+    """Statistika uchun: qaysi operator nechta lid olgan va natijasi nima.
+
+    Qatorlar: har bir operator + "Hali hech kim olmagan" (operator_name bo'sh
+    lidlar). Shunda rahbar bir qarashda ko'radi — kim ishlayapti, kim yo'q va
+    nechta lid umuman qo'lga olinmagan."""
+    conn = get_conn()
+    suzgi = " WHERE ig_account_id=?" if ig_account_id else ""
+    parametr = [ig_account_id] if ig_account_id else []
+    rows = conn.execute(
+        "SELECT COALESCE(NULLIF(operator_name, ''), '') AS operator_name, status, COUNT(*) AS soni "
+        f"FROM leads{suzgi} GROUP BY 1, 2",
+        parametr,
+    ).fetchall()
+    conn.close()
+    jadval = {}
+    for r in rows:
+        qator = jadval.setdefault(r["operator_name"], {
+            "operator_name": r["operator_name"], "jami": 0,
+            "yangi": 0, "boglandi": 0, "yozildi": 0, "rad": 0,
+        })
+        qator["jami"] += r["soni"]
+        if r["status"] in qator:
+            qator[r["status"]] += r["soni"]
+    # Eng ko'p "qabulga yozildi" qilgani yuqorida — asosiy natija shu.
+    return sorted(jadval.values(), key=lambda x: (-x["yozildi"], -x["jami"]))
+
+
+def get_lead(lead_id: int):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def update_lead(lead_id: int, operator_name: str, status: str | None = None,
+                note: str | None = None, name: str | None = None, phone: str | None = None):
+    """Operator lidni yangilaydi. `operator_name` HAR DOIM yoziladi — rahbar
+    keyin "bu lidni kim oldi" degan savolga javob olishi uchun."""
+    maydon, qiymat = [], []
+    for ustun, qiy in (("status", status), ("note", note), ("name", name), ("phone", phone)):
+        if qiy is not None:
+            maydon.append(ustun + "=?")
+            qiymat.append(qiy)
+    if not maydon:
+        return
+    maydon += ["operator_name=?", "updated_at=?"]
+    qiymat += [operator_name, now_str(), lead_id]
+    conn = get_conn()
+    conn.execute("UPDATE leads SET " + ", ".join(maydon) + " WHERE id=?", qiymat)
+    conn.commit()
+    conn.close()
+
+
 def list_ig_accounts():
     conn = get_conn()
     rows = conn.execute("SELECT * FROM ig_accounts ORDER BY id").fetchall()
@@ -1209,8 +1506,204 @@ def set_kb_extra_md(account_id: int, text: str):
 NO_PRICE_MARKER = "NARX KIRITILMAGAN"
 
 
-def build_kb_markdown(ig_account_id: int) -> str:
+# ------------------------------------------------- katta narx jadvali uchun
+# MedPlus'dan 2418 ta xizmat olingach, ularning HAMMASINI har bir savolda
+# modelga yuborib bo'lmaydi: ~145 000 belgi, ya'ni har xabar ~45 000 token.
+# Shuning uchun jadval katta bo'lsa, modelga faqat SAVOLGA MOS xizmatlar
+# yuboriladi. Kichik bazada (boshqa akkauntlar) hech narsa o'zgarmaydi.
+XIZMAT_SARALASH_CHEGARASI = 90      # shundan ko'p xizmat bo'lsa — saralanadi
+XIZMAT_LIMITI = 80                  # modelga ketadigan eng ko'p xizmat (~6 KB)
+
+# O'zbekcha so'z -> ruscha o'zaklar. O'zaklar TRANSLITERATSIYA qilingan
+# holda yoziladi, chunki _norm() kirillchani lotinga o'giradi
+# ("головного" -> "golovnogo"). Bu lug'at bo'lmasa, o'zbekcha savol
+# ("tizza bo'g'imi MRT") ruscha nom ("МРТ коленного сустава") bilan
+# HECH QACHON uchrashmaydi — ikkalasida umumiy so'z yo'q.
+UZ_RU_OZAK = {
+    # tekshiruv turlari
+    "mrt": ["mrt", "magnitno"], "mskt": ["mskt", "kt ", "kompyuter"], "kt": ["kt ", "mskt"],
+    "uzi": ["uzi", "uzd", "ultrazv"], "uzd": ["uzi", "uzd"],
+    "rentgen": ["rentgen"], "ekg": ["ekg"], "exokg": ["exokg", "exo"],
+    "endoskop": ["endoskop"], "kolonoskop": ["kolonoskop"],
+    "gastroskop": ["gastroskop", "efgds", "fgds"], "efgds": ["efgds", "gastroskop"],
+    "mammografiya": ["mammograf"], "densitometr": ["densitometr"], "angiograf": ["angiograf"],
+    "tahlil": ["analiz", "issledovan"], "analiz": ["analiz"], "qon": ["krov", "gemat"],
+    "siydik": ["moch"], "najas": ["kal ", "kopro"], "gormon": ["gormon"], "biokimyo": ["bioxim"],
+    "onkomarker": ["onkomark"], "allerg": ["allerg"], "genetik": ["genetik"],
+    "gistolog": ["gistolog", "biops"], "biopsiya": ["biops"], "pcr": ["ptsr"], "ptsr": ["ptsr"],
+    "chekap": ["check", "chek ap"], "check": ["check"],
+    "umumiy": ["obshiy", "obsh"], "oak": ["obshiy analiz krovi", "oak"],
+    "takroriy": ["povtorn"], "birlamchi": ["pervichn"],
+    # tana a'zolari
+    "bosh": ["golov", "mozg", "cherep"], "miya": ["mozg"], "boyin": ["shey"],
+    "umurtqa": ["pozvonoch", "poyasnich", "grudnogo otdela"], "bel": ["poyasnich"],
+    "kokrak": ["grudn", "molochn"], "opka": ["legk", "pulmon"],
+    "qorin": ["bryushn", "jivot", "abdomin"], "jigar": ["pechen", "gepat"],
+    "buyrak": ["pochech", "pochk", "nefr"], "talok": ["selezen"],
+    "oshqozon": ["jeludk", "jelud", "gastr"], "ichak": ["kishech", "kolon"],
+    "yurak": ["serdech", "kardio", "exokg"], "tomir": ["sosud", "ven", "arteri", "doppler", "dopler"],
+    "bogim": ["sustav"], "tizza": ["kolen"], "yelka": ["plech"], "tirsak": ["lokt"], "topiq": ["golenostop"],
+    "chanoq": ["taz", "malogo taza"], "bachadon": ["matk"], "tuxumdon": ["yaichnik"],
+    "sut bez": ["molochn"], "qalqonsimon": ["shitovid"], "prostata": ["predstatel", "prostat"],
+    "siydik pufagi": ["mochevoy puzir"], "koz": ["glaz", "oftalm"], "quloq": ["ux", "lor", "otolaring"],
+    "burun": ["nos", "pazux"], "tomoq": ["gorl", "glotk"], "tish": ["zub", "stomatolog"],
+    "teri": ["koj", "dermatol"], "asab": ["nerv", "nevro"], "suyak": ["kost", "osteo"],
+    "limfa": ["limf"], "homilador": ["beremen"], "bola": ["detsk", "pediatr"],
+    # xizmat turlari
+    "konsultatsiya": ["konsultats", "priem", "osmotr"], "qabul": ["priem", "konsultats"],
+    "operatsiya": ["operats", "xirurg", "ektomi", "plastik"], "jarroh": ["xirurg"],
+    "tugruq": ["rod", "kesarev"], "kesar": ["kesarev"],
+    "statsionar": ["statsionar", "palat", "koyk"], "palata": ["palat"], "reanimatsiya": ["reanimats"],
+    "fizioterapiya": ["fizioterap"], "massaj": ["massaj"], "reabilitatsiya": ["reabilitats"],
+    "kapelnitsa": ["kapelnits", "infuz"], "ukol": ["inektsi", "ukol"],
+    "kontrast": ["kontrast"], "tez yordam": ["skor"],
+    # mutaxassisliklar (ko'pchiligi transliteratsiyada o'z-o'zidan mos keladi)
+    "nevrolog": ["nevrolog", "nevropatolog"], "okulist": ["okulist", "oftalmolog"],
+    "lor": ["lor", "otolaringolog"], "neyrojarroh": ["neyroxirurg"],
+}
+
+
+def _ozak_bor(ozak: str, matn: str) -> bool:
+    """O'zak matnda SO'Z BOSHIDA uchraydimi.
+
+    REGRESSIYA: oddiy substring tekshiruvi qisqa o'zaklarni so'z ichidan
+    topib yuborardi — "kal" (najas) "torakalniy"ga, "ux" (quloq)
+    "strukturа"ga tushib, xizmatga aloqasiz kalit so'z yozilardi.
+    Tibbiy o'zaklar PREFIKS bo'lgani uchun ("pochech-", "molochn-") so'z
+    boshidan tekshirish ham to'g'ri, ham xavfsiz."""
+    o = ozak.strip()
+    if not o:
+        return False
+    return re.search(r"(?<![a-z])" + re.escape(o), matn) is not None
+
+
+# O'zbekcha so'z kelishik/egalik qo'shimchasi bilan keladi ("boshim",
+# "boshning"). Lug'at kalitini SO'Z BOSHIDAN qidirsak, "bo'shlig'i"
+# ("boshligi") ham "bosh" deb o'qiladi va savolga "golov/mozg" o'zaklari
+# qo'shilib, UZI savoliga bosh miya MRT'si chiqib qoladi — real o'lchangan
+# xato. Shuning uchun qolgan qism TANILGAN qo'shimcha bo'lishi shart.
+_QOSHIMCHA = {
+    "", "i", "si", "ni", "ning", "ga", "da", "dan", "im", "imiz", "ingiz",
+    "lar", "lari", "larini", "larning", "miz", "ngiz", "lik", "li",
+}
+
+
+def _lugat_mos(uz: str, sozlar: list) -> list:
+    """Lug'at kalitiga mos kelgan SO'ZLARNI qaytaradi (bo'sh ro'yxat — mos emas).
+
+    Aynan so'zlarni qaytarishi muhim: "tahlili" so'zi "tahlil" kaliti bilan
+    mos kelgach, u ALOHIDA tushuncha bo'lib qolmasligi kerak. Ilgari shunday
+    bo'lgan va "umumiy qon tahlili" savolida hech bir xizmat "to'liq mos"
+    sanalmay, "Общий анализ крови" ro'yxatga umuman tushmagan."""
+    # Uzun kalit (6+ harf) uchun oddiy prefiks yetarli: "gastroskopiya" ->
+    # "gastroskop" xavfsiz. Qisqa kalitda esa qat'iy qoida saqlanadi, aks
+    # holda "bo'shlig'i" ("boshligi") yana "bosh" deb o'qiladi.
+    uzun = len(uz) >= 6
+    mos = [soz for soz in sozlar
+           if soz == uz or (soz.startswith(uz) and (uzun or soz[len(uz):] in _QOSHIMCHA))]
+    if not mos and " " in uz and uz in " ".join(sozlar):
+        mos = uz.split()
+    return mos
+
+
+def _savol_tushunchalari(savol: str) -> list:
+    """Savolni TUSHUNCHALARGA ajratadi.
+
+    Har bir tushuncha — bitta ma'no uchun muqobil o'zaklar to'plami
+    ("uzi" = {uzi, uzd, ultrazv}). Ball so'z emas, TUSHUNCHA bo'yicha
+    beriladi: aks holda bitta nodir muqobil ("ultrazv" butun bazada bir
+    marta) butun ballni egallab, aloqasiz xizmatni birinchi o'ringa
+    chiqarib qo'yadi — real o'lchangan xato."""
+    n = _norm(savol or "")
+    sozlar = re.findall(r"[a-z]{3,}", n)
+    tushuncha, ishlatilgan = [], set()
+    for uz, ruslar in UZ_RU_OZAK.items():
+        mos = _lugat_mos(uz, sozlar)
+        if mos:
+            tushuncha.append({uz} | set(mos) | {r.strip() for r in ruslar if r.strip()})
+            ishlatilgan.update(mos)
+            ishlatilgan.update(uz.split())
+    for w in sozlar:
+        if w in _SARALASH_STOP or w in ishlatilgan or any(w in t for t in tushuncha):
+            continue
+        tushuncha.append({w})
+    return tushuncha
+
+
+# Saralashda hisobga olinmaydigan so'zlar: savolning o'zidagi "narx",
+# "qancha" kabi so'zlar xizmat nomiga tegishli emas.
+_SARALASH_STOP = {
+    "narx", "narxi", "narxlari", "qancha", "qancha", "pul", "puli", "uchun",
+    "bilan", "som", "sum", "bormi", "kerak", "mumkin", "salom", "assalomu",
+    "alaykum", "iltimos", "menga", "manga", "qilsam", "boladi", "nechpul",
+}
+
+
+def select_services_for_question(ig_account_id: int, savol: str, limit: int = XIZMAT_LIMITI):
+    """Savolga mos xizmatlarni tanlaydi.
+
+    Ball = mos kelgan TUSHUNCHALAR yig'indisi, har biri o'z kamyobligiga
+    teskari proporsional: "konsultatsiya" 300 ta xizmatda bor (deyarli hech
+    narsa ajratmaydi), "kolen" (tizza) esa 8 tasida — ikkinchisi aniq
+    ko'rsatkich. Teng ballda qisqaroq nom yuqori turadi."""
+    import math
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT name, price, description, keywords FROM kb_services WHERE ig_account_id=?",
+        (ig_account_id,),
+    ).fetchall()
+    conn.close()
+    tushunchalar = _savol_tushunchalari(savol)
+    if not tushunchalar:
+        return []
+    matnlar = [(r, _norm((r["name"] or "") + " " + (r["keywords"] or ""))) for r in rows]
+    # Nom "TURKUM — xizmat" ko'rinishida; turkum tekshiruv TURINI bildiradi
+    # (UZD, MRT, MSKT, RENTGEN, ЛАБОРАТОРИЯ...). Mijoz turini aytsa, bu eng
+    # kuchli ko'rsatkich: "buyrak UZI" so'ralganda UZD turkumidagi "УЗИ почек"
+    # boshqa turkumdagi tasodifiy mosliklardan yuqori turishi kerak.
+    turkumlar = [_norm((r["name"] or "").split("—")[0]) for r, _m in matnlar]
+    mos_jadval = []
+    for t in tushunchalar:
+        belgi = [any(_ozak_bor(o, m) for o in t) for _r, m in matnlar]
+        tur_belgi = [any(_ozak_bor(o, tk) for o in t) for tk in turkumlar]
+        df = sum(belgi) or len(matnlar)
+        mos_jadval.append((belgi, tur_belgi, 1.0 / math.log(2 + df)))
+    ballar = []
+    for i, (r, _m) in enumerate(matnlar):
+        mos_soni = sum(1 for belgi, _t, _w in mos_jadval if belgi[i])
+        ball = sum(w + (0.5 if tur[i] else 0) for belgi, tur, w in mos_jadval if belgi[i])
+        # TO'LIQ QOPLASH: savoldagi HAMMA tushuncha bitta xizmatda uchrasa, bu
+        # aynan o'sha xizmat. "umumiy qon tahlili" so'ralganda "Общий анализ
+        # крови" uchala tushunchani ham qamraydi, "гематология ... крови"
+        # qatorlari esa faqat ikkitasini — ularsiz ОАК 80 talik ro'yxatga ham
+        # tushmay qolgan edi (real o'lchangan).
+        if mos_soni == len(mos_jadval) and mos_soni > 1:
+            ball += 1.0
+        if ball > 0:
+            ballar.append((round(ball, 4), -len(r["name"] or ""), r))
+    ballar.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return [r for _b, _u, r in ballar[:limit]]
+
+
+def _xizmat_turkumlari(rows) -> list:
+    """Xizmat nomlari "TURKUM — nom" ko'rinishida saqlanadi. Model savolga mos
+    xizmatni topmasa, qaysi yo'nalishlar umuman borligini bilishi uchun
+    turkumlar ro'yxati beriladi."""
+    turkum = []
+    for r in rows:
+        nom = (r["name"] or "")
+        t = nom.split("—")[0].strip() if "—" in nom else ""
+        if t and t not in turkum:
+            turkum.append(t)
+    return turkum
+
+
+def build_kb_markdown(ig_account_id: int, savol: str | None = None) -> str:
     """Bilim bazasini AI o'qiydigan markdown matnga aylantiradi.
+
+    `savol` berilsa va xizmatlar soni XIZMAT_SARALASH_CHEGARASI dan oshsa,
+    jadvalga faqat shu savolga mos xizmatlar kiradi, qolganining o'rniga
+    turkumlar ro'yxati beriladi. Kichik bazada hech narsa o'zgarmaydi.
 
     Jadvallar (faktlar / xizmatlar / shifokorlar) admin uchun qulay — panelda
     tahrirlanadi, narx aniq bitta katakda turadi. AI uchun esa markdown qulay —
@@ -1226,6 +1719,10 @@ def build_kb_markdown(ig_account_id: int) -> str:
         "SELECT name, price, description FROM kb_services WHERE ig_account_id=? ORDER BY name",
         (ig_account_id,),
     ).fetchall()
+    barcha_turkum = []
+    if savol and len(services) > XIZMAT_SARALASH_CHEGARASI:
+        barcha_turkum = _xizmat_turkumlari(services)
+        services = select_services_for_question(ig_account_id, savol)
     doctors = conn.execute(
         "SELECT full_name, schedule FROM kb_doctors WHERE ig_account_id=? ORDER BY full_name",
         (ig_account_id,),
@@ -1241,6 +1738,17 @@ def build_kb_markdown(ig_account_id: int) -> str:
         parts.append("\n## Umumiy\n")
         for f in facts:
             parts.append(f"- **{f['label']}:** {f['answer']}")
+
+    if barcha_turkum:
+        # Model mos xizmatni topmasa, "bizda yoq" deb yubormasligi uchun —
+        # qanday yonalishlar borligini korib, aniqlashtiruvchi savol beradi.
+        parts.append(
+            "\n## Klinikadagi yo'nalishlar\n\nQuyidagi yo'nalishlar bo'yicha xizmat ko'rsatiladi: "
+            + ", ".join(barcha_turkum)
+            + ".\nPastdagi jadvalda faqat shu savolga mos xizmatlar keltirilgan. Mijoz so'ragan "
+              "xizmat jadvalda bolmasa-yu, yonalish royxatda bolsa — \"bizda yoq\" DEMA, "
+              "qaysi aniq tekshiruv kerakligini sora yoki call-markazga yonaltir."
+        )
 
     if services:
         parts.append("\n## Xizmatlar va narxlar\n")

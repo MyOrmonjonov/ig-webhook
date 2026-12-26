@@ -5,15 +5,16 @@ import { inbox } from './inbox.js';
 import { bilim } from './bilim.js';
 import { ai } from './ai.js';
 import { javobsiz } from './javobsiz.js';
+import { lidlar } from './lidlar.js';
 import { sharhlar } from './sharhlar.js';
 import { operatorlar } from './operatorlar.js';
 import { statistika } from './statistika.js';
 
-const BOLIM = { inbox, bilim, ai, javobsiz, sharhlar, operatorlar, statistika };
+const BOLIM = { inbox, lidlar, bilim, ai, javobsiz, sharhlar, operatorlar, statistika };
 /* [boʻlim, manzil, nomi, belgisi, telefonda "Yana" ichidami] */
-const NAV = [['inbox', '/', 'Inbox', 'inbox'], ['bilim', '/kb', 'Bilim bazasi', 'baza'], ['ai', '/ai', 'AI sozlamalari', 'ai'], ['javobsiz', '/unanswered', 'Javobsiz savollar', 'savol', 1], ['sharhlar', '/reviews', 'Google sharhlar', 'sharh', 1], ['operatorlar', '/users', 'Operatorlar', 'oper', 1], ['statistika', '/stats', 'Statistika', 'stat']];
+const NAV = [['inbox', '/', 'Inbox', 'inbox'], ['lidlar', '/leads', 'Lidlar', 'lid'], ['bilim', '/kb', 'Bilim bazasi', 'baza'], ['ai', '/ai', 'AI sozlamalari', 'ai'], ['javobsiz', '/unanswered', 'Javobsiz savollar', 'savol', 1], ['sharhlar', '/reviews', 'Google sharhlar', 'sharh', 1], ['operatorlar', '/users', 'Operatorlar', 'oper', 1], ['statistika', '/stats', 'Statistika', 'stat']];
 export const YOLLAR = Object.fromEntries(NAV.map(n => [n[1], n[0]]));
-const BITTA = ['bilim', 'ai', 'javobsiz', 'sharhlar'];                              // bularda "barcha akkauntlar" boʻlmaydi: har akkauntniki alohida
+const BITTA = ['lidlar', 'bilim', 'ai', 'javobsiz', 'sharhlar'];                              // bularda "barcha akkauntlar" boʻlmaydi: har akkauntniki alohida
 
 export function panel({ root, sahna, ism, rol, bor, ot }) {
   const nav = NAV.filter(n => bor.includes(n[0])), ochilgan = {}; let joriy = null;

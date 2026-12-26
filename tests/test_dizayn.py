@@ -83,11 +83,64 @@ class DizaynTestCase(unittest.TestCase):
                 b, rol, ism, bor = self.menyu(c, yol)
                 self.assertEqual((b, rol, ism, bor.split()), (bolim, "admin", "rahbar", kutilgan))
 
-    def test_operatorga_faqat_inbox(self):
+    def test_operatorga_mijoz_bolimlari_ochiq_sozlamalar_yopiq(self):
+        """Oddiy operator uchta mijoz bo'limini ko'radi — Inbox, Lidlar,
+        Javobsiz savollar; sozlamalar (bilim bazasi, AI, statistika) yopiq.
+        Lid va javobsiz savol — mijoz bilan ishlashning o'zi, sozlama emas."""
         c = self.kir("gavhar")
-        self.assertEqual(self.menyu(c), ("inbox", "operator", "gavhar", "inbox"))
+        self.assertEqual(self.menyu(c), ("inbox", "operator", "gavhar", "inbox lidlar javobsiz"))
+        self.assertEqual(c.get("/leads").status_code, 200)
+        self.assertEqual(c.get("/unanswered").status_code, 200)
         self.assertEqual(c.get("/kb").status_code, 302)
         self.assertEqual(c.post("/settings/kb-test", json={"account": self.akk, "text": "ekg"}).status_code, 403)
+
+    def test_operator_javobsiz_savolga_javob_qosha_oladi(self):
+        """Operator javobsiz savolni ko'radi va javobini bazaga qo'sha oladi
+        (Inbox'dagi qo'lda javob allaqachon avtomatik fakt yaratadi), lekin
+        mavjud faktni TAHRIRLAY yoki O'CHIRA olmaydi."""
+        db.log_unanswered_question(self.akk, None, None, "Lazer epilyatsiya bormi")
+        c = self.kir("gavhar")
+        royxat = c.get(f"/settings/unanswered?account={self.akk}").get_json()
+        self.assertIn("Lazer epilyatsiya bormi", [x["sample_text"] for x in royxat])
+
+        r = c.post("/settings/kb-facts", json={"account": self.akk, "label": "Lazer epilyatsiya",
+                                               "keywords": "", "answer": "Ha, bormi degan savolga javob."})
+        self.assertEqual(201, r.status_code)
+        fakt_id = r.get_json()["id"]
+        self.assertEqual(403, c.post(f"/settings/kb-facts/{fakt_id}", json={"label": "x", "answer": "y"}).status_code)
+        self.assertEqual(403, c.post(f"/settings/kb-facts/{fakt_id}/delete").status_code)
+
+    # --- Lidlar ---------------------------------------------------------------
+    def test_lid_api_royxat_izoh_va_kim_olgani(self):
+        """Operator lidlar ro'yxatini oladi, izoh yozadi va holatini belgilaydi;
+        javobda lidni KIM olgani (operator_name) ko'rinadi."""
+        suhbat = db.create_conversation("dm", "lid-mijoz-1", self.akk)
+        db.add_message(suhbat, "customer", "Durdona 901162727")
+        lid_id = db.capture_lead_from_message(self.akk, suhbat, "lid-mijoz-1", "Durdona 901162727")
+        c = self.kir("gavhar")
+
+        royxat = c.get(f"/settings/leads?account={self.akk}").get_json()
+        lid = next(x for x in royxat if x["id"] == lid_id)
+        self.assertEqual(("Durdona", "+998901162727", "yangi"), (lid["name"], lid["phone"], lid["status"]))
+        self.assertEqual(suhbat, lid["conversation_id"])
+
+        r = c.post("/settings/leads/update", json={"id": lid_id, "status": "yozildi", "note": "28-dekabrga yozildi"})
+        self.assertEqual(200, r.status_code)
+        saqlangan = db.get_lead(lid_id)
+        self.assertEqual(("yozildi", "28-dekabrga yozildi", "gavhar"),
+                         (saqlangan["status"], saqlangan["note"], saqlangan["operator_name"]))
+
+        # Yopilgan lid oddiy ro'yxatda yo'q, "hammasi" da bor.
+        self.assertNotIn(lid_id, [x["id"] for x in c.get(f"/settings/leads?account={self.akk}").get_json()])
+        self.assertIn(lid_id, [x["id"] for x in c.get(f"/settings/leads?account={self.akk}&include_closed=1").get_json()])
+
+    def test_lid_notogri_holat_rad_etiladi(self):
+        suhbat = db.create_conversation("dm", "lid-mijoz-2", self.akk)
+        lid_id = db.capture_lead_from_message(self.akk, suhbat, "lid-mijoz-2", "935554433")
+        c = self.kir("gavhar")
+        r = c.post("/settings/leads/update", json={"id": lid_id, "status": "allaqanday"})
+        self.assertEqual(400, r.status_code)
+        self.assertEqual("yangi", db.get_lead(lid_id)["status"])
 
     # --- "Savolni sinab ko'ring" ----------------------------------------------
     def haqiqiy_javob(self, matn):
